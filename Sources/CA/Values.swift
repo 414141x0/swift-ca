@@ -25,6 +25,7 @@ nonisolated public enum CAValue: CAAnimatable, Sendable {
     case colors([SIMD4<Double>])
     case numbers([Double])
     case contents(CGImage?)
+    case filters([CAFilter])
     public var animatableValue: CAValue { self }
 
     static func number(_ v: Double) -> CAValue { .vector(SIMD4(v, 0, 0, 0)) }
@@ -40,6 +41,9 @@ nonisolated public enum CAValue: CAAnimatable, Sendable {
         case (.path(let a), .path(let b)): a.toward(b, t).map { .path($0) } ?? (t < 0.5 ? .path(a) : .path(b))
         case (.transform(let a), .transform(let b)):
             if let p = Parts(a), let q = Parts(b) { .transform(Parts.between(p, q, t).transform) } else { t < 0.5 ? .transform(a) : .transform(b) }
+        case (.filters(let a), .filters(let b)):
+            // One that isn't there yet, or not any more, is one that does nothing.
+            CAFilter.between(a.isEmpty ? b.map { $0.neutral } : a, b.isEmpty ? a.map { $0.neutral } : b, t).map { .filters($0) } ?? (t < 0.5 ? .filters(a) : .filters(b))
         default: t < 0.5 ? a : b
         }
     }
@@ -183,14 +187,14 @@ nonisolated package struct LayerValues: Sendable {
     package var radius = 0.0, corners = CACornerMask.all, isContinuous = false, clips = false
     package var shadow = SIMD4<Double>(0, 0, 0, 1), shadowOpacity = 0.0, shadowOffset = SIMD2(0.0, -3.0), shadowRadius = 3.0, shadowPath: CAPath?
     package var contents: CGImage?, contentsRect = SIMD4<Double>(0, 0, 1, 1), contentsCenter = SIMD4<Double>(0, 0, 1, 1), contentsScale = 1.0
-    package var gravity = CALayerContentsGravity.resize, isSharp = false
-    package var kind = Kind.plain
+    package var gravity = CALayerContentsGravity.resize, isSharp = false, isSharpSmaller = false
+    package var kind = Kind.plain, effects: Effects?
 
     package enum Kind: Sendable {
         case plain
         /// Its layers are in space, and not flat on it.
         case space
-        case shape(ShapeValues), gradient(GradientValues), copies(CopyValues)
+        case shape(ShapeValues), gradient(GradientValues), copies(CopyValues), emitter(EmitterValues)
     }
     package struct ShapeValues: Sendable {
         package var path: CAPath?, fill = SIMD4<Double>(0, 0, 0, 1), isEvenOdd = false, stroke = SIMD4<Double>.zero
@@ -230,17 +234,20 @@ nonisolated enum Property: String, Sendable {
     case position, zPosition, bounds, anchorPoint, anchorPointZ, transform, sublayerTransform, opacity, hidden, doubleSided
     case backgroundColor, borderColor, borderWidth, cornerRadius, masksToBounds, shadowColor, shadowOpacity, shadowOffset, shadowRadius, shadowPath
     case contents, contentsRect, contentsCenter, contentsScale
+    case filters, backgroundFilters, emitterPosition, emitterZPosition, emitterSize, emitterDepth
     case path, fillColor, strokeColor, strokeStart, strokeEnd, lineWidth, miterLimit, lineDashPhase, lineDashPattern
     case colors, locations, startPoint, endPoint
     case instanceCount, instanceDelay, instanceTransform, instanceColor, instanceRedOffset, instanceGreenOffset, instanceBlueOffset, instanceAlphaOffset
 
+    /// Whether the layer stays what it is, somewhere else.
+    var moves: Bool { switch self { case .position, .zPosition, .anchorPoint, .anchorPointZ, .transform, .opacity, .hidden: true; default: false } }
     /// Whether another value of it is another picture of the shape itself, and not only the same one somewhere else.
     var changesShape: Bool { switch self { case .path, .strokeStart, .strokeEnd, .lineWidth, .miterLimit, .lineDashPhase, .lineDashPattern, .shadowPath, .shadowRadius: true; default: false } }
 }
 
 /// A property, or a part of one: what a key path such as `transform.rotation.z` leads to.
 nonisolated struct Target: Hashable, Sendable {
-    enum Part: Hashable, Sendable { case all, lane(UInt8), pair(UInt8), turn(UInt8), scale(UInt8), scales, move(UInt8), moves }
+    enum Part: Hashable, Sendable { case all, lane(UInt8), pair(UInt8), turn(UInt8), scale(UInt8), scales, move(UInt8), moves, named(UInt32) }
     var property: Property, part = Part.all
 
     init(_ p: Property) { property = p }
@@ -251,6 +258,7 @@ nonisolated struct Target: Hashable, Sendable {
         guard let p = Property(rawValue: first == "isHidden" ? "hidden" : String(first)) else { return nil }
         property = p
         guard let a = rest.first else { return }
+        if p == .filters || p == .backgroundFilters { part = .named(CAFilter.code(a)); return }
         let b = rest.dropFirst().first
         func axis(_ s: Substring?) -> UInt8? { s == "x" ? 0 : s == "y" ? 1 : s == "z" ? 2 : nil }
         switch a {
@@ -270,6 +278,7 @@ nonisolated struct Target: Hashable, Sendable {
         switch part {
         case .all: return whole
         case .lane(let i): return .number(whole.vector?[Int(i)] ?? 0)
+        case .named(let n): if case .filters(let all) = whole, let f = all.first(where: { CAFilter.code($0.name) == n }) { return .number(f.value) }; return .number(0)
         case .pair(let i): let w = whole.vector ?? .zero; return .vector(SIMD4(w[Int(i)], w[Int(i) + 1], 0, 0))
         default:
             guard case .transform(let t) = whole, let p = Parts(t) else { return .number(0) }
@@ -286,6 +295,10 @@ nonisolated struct Target: Hashable, Sendable {
         if part == .all { v[property] = new; return }
         guard let n = new.vector else { return }
         let whole = v[property]
+        if case .filters(var all) = whole, case .named(let k) = part {
+            for i in all.indices where CAFilter.code(all[i].name) == k { all[i].value = n.x }
+            v[property] = .filters(all); return
+        }
         if case .vector(var w) = whole {
             if case .lane(let i) = part { w[Int(i)] = n.x }
             if case .pair(let i) = part { w[Int(i)] = n.x; w[Int(i) + 1] = n.y }
@@ -333,6 +346,12 @@ nonisolated extension LayerValues {
             case .contentsRect: return .vector(contentsRect)
             case .contentsCenter: return .vector(contentsCenter)
             case .contentsScale: return .number(contentsScale)
+            case .filters: return .filters(effects?.filters ?? [])
+            case .backgroundFilters: return .filters(effects?.backgroundFilters ?? [])
+            case .emitterPosition: return two(emitter.position)
+            case .emitterZPosition: return .number(emitter.z)
+            case .emitterSize: return two(emitter.size)
+            case .emitterDepth: return .number(emitter.depth)
             case .path: return shape.path.map { .path($0) } ?? .contents(nil)
             case .fillColor: return .color(shape.fill)
             case .strokeColor: return .color(shape.stroke)
@@ -386,6 +405,10 @@ nonisolated extension LayerValues {
                 case .endPoint: gradient.end = v.lowHalf
                 case .instanceCount: copies.count = Int(min(max(v.x, 0), 1e6))
                 case .instanceDelay: copies.delay = v.x
+                case .emitterPosition: emitter.position = v.lowHalf
+                case .emitterZPosition: emitter.z = v.x
+                case .emitterSize: emitter.size = v.lowHalf
+                case .emitterDepth: emitter.depth = v.x
                 case .instanceRedOffset: copies.step.x = v.x
                 case .instanceGreenOffset: copies.step.y = v.x
                 case .instanceBlueOffset: copies.step.z = v.x
@@ -407,6 +430,7 @@ nonisolated extension LayerValues {
             case .path(let v): if p == .path { shape.path = v } else if p == .shadowPath { shadowPath = v }
             case .colors(let v): if p == .colors { gradient.colors = v }
             case .numbers(let v): if p == .locations { gradient.locations = v } else if p == .lineDashPattern { shape.dashes = v }
+            case .filters(let v): if p == .filters { effects = .with(effects, filters: v) } else if p == .backgroundFilters { effects = .with(effects, background: v) }
             case .contents(let v): if p == .contents { contents = v } else if p == .path { shape.path = nil } else if p == .shadowPath { shadowPath = nil }
             }
         }

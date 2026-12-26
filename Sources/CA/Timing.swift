@@ -70,3 +70,11 @@ nonisolated public final class CAMediaTimingFunction: Equatable, Sendable {
     }
     public static func == (a: CAMediaTimingFunction, b: CAMediaTimingFunction) -> Bool { a.curve == b.curve }
 }
+
+/// Now, in seconds. It goes on while nothing happens, and stands still while the machine sleeps.
+#if !hasFeature(Embedded)
+nonisolated public func CACurrentMediaTime() -> Double {
+    let t = SuspendingClock().systemEpoch.duration(to: .now)
+    return Double(t.components.seconds) + Double(t.components.attoseconds) / 1e18
+}
+#endif

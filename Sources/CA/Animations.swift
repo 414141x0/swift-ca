@@ -43,6 +43,7 @@ open class CAAnimation: CAMediaTiming {
     public init() {}
 
     var action: Track.Action { .nothing }
+    var function: CAValueFunction? { nil }
     /// The time it takes if nobody says one.
     var ownDuration: Double { 0 }
 
@@ -50,7 +51,7 @@ open class CAAnimation: CAMediaTiming {
         var c = Clock()
         c.begin = beginTime; c.speed = Double(speed); c.offset = timeOffset; c.count = Double(repeatCount); c.total = repeatDuration
         c.duration = duration > 0 ? duration : ownDuration; c.reverses = autoreverses; c.fill = fillMode
-        return Track(clock: c, curve: timingFunction?.curve, action: action, key: nil, isRemoved: isRemovedOnCompletion)
+        return Track(clock: c, curve: timingFunction?.curve, action: action, key: nil, isRemoved: isRemovedOnCompletion, function: function)
     }
 }
 
@@ -62,8 +63,11 @@ open class CAPropertyAnimation: CAAnimation {
     public final var isAdditive = false
     /// Whether each repetition starts where the last one has ended.
     public final var isCumulative = false
-    public init(keyPath: String?) { super.init(); self.keyPath = keyPath }
+    public init(keyPath: String? = nil) { super.init(); self.keyPath = keyPath }
+    /// What the numbers of the animation stand for, if `keyPath` leads to a transform: an angle, a factor or a way.
+    public final var valueFunction: CAValueFunction?
     final var target: Target? { keyPath.flatMap { Target($0) } }
+    override var function: CAValueFunction? { valueFunction }
 }
 
 /// From one value to another.
@@ -85,7 +89,7 @@ open class CASpringAnimation: CABasicAnimation {
     public final var damping: CGFloat = 10
     /// How fast it goes at the beginning: 1 is the whole way in a second.
     public final var initialVelocity: CGFloat = 0
-    public override init(keyPath: String?) { super.init(keyPath: keyPath) }
+    public override init(keyPath: String? = nil) { super.init(keyPath: keyPath) }
     /// - Parameters:
     ///   - perceptualDuration: About how long it seems to take.
     ///   - bounce: From 0, not at all, to 1.
@@ -103,6 +107,36 @@ open class CASpringAnimation: CABasicAnimation {
         var s = spring
         s.damping = min(s.damping, 2 * (s.stiffness * s.mass).squareRoot())
         return target.map { .ends($0, ends, s, velocity: initialVelocity) } ?? .nothing
+    }
+}
+
+/// Makes transforms of numbers.
+nonisolated public struct CAValueFunctionName: RawRepresentable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let rotateX = Self(rawValue: "rotateX"), rotateY = Self(rawValue: "rotateY"), rotateZ = Self(rawValue: "rotateZ")
+    public static let scale = Self(rawValue: "scale"), scaleX = Self(rawValue: "scaleX"), scaleY = Self(rawValue: "scaleY"), scaleZ = Self(rawValue: "scaleZ")
+    public static let translate = Self(rawValue: "translate"), translateX = Self(rawValue: "translateX"), translateY = Self(rawValue: "translateY"), translateZ = Self(rawValue: "translateZ")
+}
+nonisolated public final class CAValueFunction: Sendable {
+    public let name: CAValueFunctionName
+    public init(name: CAValueFunctionName) { self.name = name }
+    func transform(_ v: CAValue) -> CAValue {
+        guard let a = v.vector ?? { if case .numbers(let n) = v { SIMD4(n.first ?? 0, n.count > 1 ? n[1] : 0, n.count > 2 ? n[2] : 0, 0) } else { nil } }() else { return v }
+        let t: CATransform3D = switch name {
+        case .rotateX: .rotation(a.x, x: 1, y: 0, z: 0)
+        case .rotateY: .rotation(a.x, x: 0, y: 1, z: 0)
+        case .rotateZ: .rotation(a.x, x: 0, y: 0, z: 1)
+        case .scale: .scale(x: a.x, y: a.y, z: a.z)
+        case .scaleX: .scale(x: a.x, y: 1)
+        case .scaleY: .scale(x: 1, y: a.x)
+        case .scaleZ: .scale(x: 1, y: 1, z: a.x)
+        case .translate: .translation(x: a.x, y: a.y, z: a.z)
+        case .translateX: .translation(x: a.x, y: 0)
+        case .translateY: .translation(x: 0, y: a.x)
+        default: .translation(x: 0, y: 0, z: a.x)
+        }
+        return .transform(t)
     }
 }
 

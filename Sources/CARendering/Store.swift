@@ -30,6 +30,8 @@ struct Store<Device: GPUDevice>: ~Copyable {
     private var still: Sheet?, moving: [Sheet?], places: [Key: Place] = [:]
     private var images: [ObjectIdentifier: (image: CGImage, texture: GPUTexture, last: Int)] = [:]
     private var canvases: [(texture: GPUTexture, width: Int, height: Int, last: Int, isUsed: Bool)] = []
+    /// Layers that are kept as pictures, by the numbers of the layers.
+    private var pictures: [Int: (texture: GPUTexture, stamp: SIMD2<Int>, area: PixelRect, scale: Double, last: Int)] = [:]
     private var retired: [(texture: GPUTexture, last: Int)] = []
     private var builder = CoverageBuilder()
 
@@ -43,6 +45,7 @@ struct Store<Device: GPUDevice>: ~Copyable {
         // Nobody has asked for them in a while.
         if now % 64 == 0 {
             for (k, v) in images where v.last < now - 120 { retired.append((v.texture, now)); images[k] = nil }
+            for (k, v) in pictures where v.last < now - 120 { retired.append((v.texture, now)); pictures[k] = nil }
             for c in canvases where c.last < now - 120 { retired.append((c.texture, now)) }
             canvases.removeAll { $0.last < now - 120 }
         }
@@ -65,6 +68,19 @@ struct Store<Device: GPUDevice>: ~Copyable {
         return t
     }
 
+    /// The picture of a layer, if it is still what it looks like.
+    mutating func kept(_ id: Int, _ stamp: SIMD2<Int>, _ area: PixelRect, _ scale: Double) -> GPUTexture? {
+        guard let p = pictures[id], p.stamp == stamp, p.area == area, p.scale == scale else { return nil }
+        pictures[id]?.last = turn
+        return p.texture
+    }
+    /// Something to paint such a picture on.
+    mutating func keep(_ id: Int, _ stamp: SIMD2<Int>, _ area: PixelRect, _ scale: Double, _ device: inout Device) throws(GPUError) -> GPUTexture {
+        if let old = pictures[id] { retired.append((old.texture, turn)) }
+        let t = try device.makeTexture(width: area.width, height: area.height, format: format)
+        pictures[id] = (t, stamp, area, scale, turn)
+        return t
+    }
     /// Something to paint a group on. It is free again in the next frame but as many as the GPU may be behind.
     mutating func canvas(_ w: Int, _ h: Int, _ device: inout Device) throws(GPUError) -> GPUTexture {
         let now = turn, frames = frames

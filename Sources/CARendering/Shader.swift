@@ -12,7 +12,7 @@ enum Shader {
     #include <metal_stdlib>
     using namespace metal;
 
-    enum { box, border, picture, shape, gradient, shadow, group, placed };
+    enum { box, border, picture, shape, gradient, shadow, group, placed, blur };
 
     struct Instance {
         float4 x, y, o;        // the plane: where a step to the right and a step down lead, and the origin; then kind, radius, corners
@@ -45,7 +45,7 @@ enum Shader {
         float3 middle = i.x.xyz * (i.rect.x + i.rect.z / 2) + i.y.xyz * (i.rect.y + i.rect.w / 2) + i.o.xyz;
         float2 c = middle.xy / middle.z;
         // A pixel more on each side, for soft edges.
-        float2 grow = kind == placed || kind == group || kind == shape ? 0 : abs(middle.z) / max(float2(length(i.x.xy - c * i.x.z), length(i.y.xy - c * i.y.z)), 1e-6);
+        float2 grow = kind == placed || kind == group || kind == shape || kind == blur ? 0 : abs(middle.z) / max(float2(length(i.x.xy - c * i.x.z), length(i.y.xy - c * i.y.z)), 1e-6);
         grow = min(grow, 1e4);
         if (kind == shadow) { grow += i.more.x * 3; }
         float2 p = i.rect.xy + unit * i.rect.zw + (unit * 2 - 1) * grow;
@@ -112,6 +112,43 @@ enum Shader {
         return sum;
     }
 
+    static float light(float3 c) { return dot(c, float3(0.3, 0.59, 0.11)); }
+    static float range(float3 c) { return max3(c.r, c.g, c.b) - min3(c.r, c.g, c.b); }
+    static float3 lit(float3 c, float l) {
+        c += l - light(c);
+        float low = min3(c.r, c.g, c.b), high = max3(c.r, c.g, c.b);
+        if (low < 0) { c = l + (c - l) * l / (l - low); }
+        if (high > 1) { c = l + (c - l) * (1 - l) / (high - l); }
+        return c;
+    }
+    static float3 ranged(float3 c, float s) { float r = range(c); return r > 0 ? (c - min3(c.r, c.g, c.b)) * s / r : 0; }
+    // What has to be put over `under` so that both are mixed in one of the W3C's ways. All colours are multiplied by their opacity.
+    static float4 blended(float4 over, float4 under, int mode) {
+        if (over.a <= 0) { return 0; }
+        float3 s = over.rgb / over.a, b = under.a > 0 ? under.rgb / under.a : 0, m;
+        switch (mode) {
+        case 1: m = s * b; break;
+        case 2: m = s + b - s * b; break;
+        case 3: m = select(2 * s * b, 1 - 2 * (1 - s) * (1 - b), b > 0.5); break;
+        case 4: m = min(s, b); break;
+        case 5: m = max(s, b); break;
+        case 6: m = select(min(b / max(1 - s, 1e-6), 1), float3(0), b <= 0); break;
+        case 7: m = select(1 - min((1 - b) / max(s, 1e-6), 1), float3(1), b >= 1); break;
+        case 8: { float3 d = select(sqrt(b), ((16 * b - 12) * b + 4) * b, b <= 0.25); m = select(b + (2 * s - 1) * (d - b), b - (1 - 2 * s) * b * (1 - b), s <= 0.5); break; }
+        case 9: m = select(2 * s * b, 1 - 2 * (1 - s) * (1 - b), s > 0.5); break;
+        case 10: m = abs(s - b); break;
+        case 11: m = s + b - 2 * s * b; break;
+        case 12: m = lit(ranged(s, range(b)), light(b)); break;
+        case 13: m = lit(ranged(b, range(s)), light(b)); break;
+        case 14: m = lit(s, light(b)); break;
+        case 15: m = lit(b, light(s)); break;
+        case 16: return float4(over.rgb, 0);
+        // As much darker as both are together.
+        default: { float a = min(over.a + under.a, 1.0); float3 sum = max(over.rgb + under.rgb - (over.a + under.a - a), 0.0); return float4(sum - under.rgb * (1 - over.a), over.a); }
+        }
+        return float4(mix(over.rgb, over.a * m, under.a), over.a);
+    }
+
     #ifdef BOUND
     #define TEXTURES , texture2d<float> atlas [[texture(0)]], texture2d<float> image [[texture(1)]], texture2d<float> mask [[texture(2)]]
     #else
@@ -142,7 +179,7 @@ enum Shader {
             float4 sum = 0;
             for (int y = 0; y < n; y++) { for (int x = 0; x < n; x++) {
                 float2 p = at + fx * ((x + 0.5) / n - 0.5) + fy * ((y + 0.5) / n - 0.5);
-                sum += i.more.x > 0 ? image.sample(sharp, p) : image.sample(smooth, p);
+                sum += int(i.more.x) & (far > 1 ? 2 : 1) ? image.sample(sharp, p) : image.sample(smooth, p);
             } }
             Edge e = edge(c.at, i.rect, 0, 0);
             out *= sum / (n * n) * inside(e, dx, dy);
@@ -163,7 +200,34 @@ enum Shader {
             break;
         }
         case shadow: out *= blurred(c.at - i.rect.xy - i.rect.zw / 2, i.rect.zw / 2, min(radius, min(i.rect.z, i.rect.w) / 2), max(i.more.x, 0.01)); break;
-        default: out *= image.sample(sharp, c.from); if (i.more.x > 0) { out *= mask.sample(sharp, c.from).a; }
+        case blur: {
+            // Two pixels with each look, at a place between them.
+            float s = i.more.x, all = 1;
+            float4 sum = image.sample(smooth, c.from);
+            for (float k = 1; k <= s * 3; k += 2) {
+                float a = exp(-k * k / (2 * s * s)), b = exp(-(k + 1) * (k + 1) / (2 * s * s));
+                float2 far = i.more.yz * (k + b / (a + b));
+                sum += (a + b) * (image.sample(smooth, c.from + far) + image.sample(smooth, c.from - far));
+                all += 2 * (a + b);
+            }
+            out = sum / all;
+            break;
+        }
+        default: {
+            int way = i.more.x;
+            float2 at = c.at - i.rect.xy;
+            float4 p = image.sample(smooth, c.from);
+            if (way & 4) { p = mix(p, atlas.sample(sharp, at), i.more.z); }
+            if (way & 2) {
+                const device float4* m = a.stops + uint(i.more.y);
+                float4 q = float4(p.rgb / max(p.a, 1e-5), p.a);
+                q = saturate(float4(dot(q, m[0]), dot(q, m[1]), dot(q, m[2]), dot(q, m[3])) + m[4]);
+                p = float4(q.rgb * q.a, q.a);
+            }
+            out *= p;
+            if (way & 1) { out *= mask.sample(sharp, at).a; }
+            if (way & 8) { out = blended(out, atlas.sample(sharp, at), i.more.z); }
+        }
         }
         for (int k = i.more.w; k >= 0;) {
             const device Clip& l = a.clips[k];

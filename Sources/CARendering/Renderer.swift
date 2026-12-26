@@ -39,9 +39,11 @@ public struct CARenderer<Device: GPUDevice>: ~Copyable {
             try device.makePipeline(GPUPipelineDescriptor(source: Shader.metal(isBound: isBound), vertex: "ca_vertex", fragment: "ca_fragment", target: target))
         }
         let whole = try make(target)
-        part = target == .rgba8 ? whole : try make(.rgba8)
+        // Colours that are brighter than white stay so in groups.
+        let inner = target == .rgba16Float ? target : .rgba8
+        part = target == inner ? whole : try make(inner)
         pipeline = whole; self.blank = blank; self.isBound = isBound
-        painter = Painter(Store(format: .rgba8, frames: framesInFlight + 1))
+        painter = Painter(Store(format: inner, frames: framesInFlight + 1))
         instances = GPUFrameBuffer(framesInFlight: framesInFlight + 1); clips = GPUFrameBuffer(framesInFlight: framesInFlight + 1); stops = GPUFrameBuffer(framesInFlight: framesInFlight + 1)
     }
 
@@ -76,7 +78,7 @@ public struct CARenderer<Device: GPUDevice>: ~Copyable {
             }
             return all
         }
-        for p in paint.passes.dropLast() { frame.before.append(GPUPass(target: p.target, clearColor: .zero, draws: try draws(p, part, device))) }
+        for p in paint.passes.dropLast() { frame.before.append(GPUPass(target: p.target, clearColor: p.isContinued ? nil : .zero, draws: try draws(p, part, device))) }
         frame.draws = try draws(last, pipeline, device)
         self.last = (frame, time, width, height, scale, scene.version)
         return frame

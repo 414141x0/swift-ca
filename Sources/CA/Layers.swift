@@ -92,10 +92,20 @@ open class CATransformLayer: CALayer {
     public override init() { super.init(); node.values.kind = .space }
 }
 
+nonisolated public struct CAScrollLayerScrollMode: RawRepresentable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let none = Self(rawValue: "none"), vertically = Self(rawValue: "vertically"), horizontally = Self(rawValue: "horizontally"), both = Self(rawValue: "both")
+}
 /// Shows a part of something larger.
 open class CAScrollLayer: CALayer {
     public override init() { super.init(); node.values.clips = true }
-    public final func scroll(to p: CGPoint) { bounds = CGRect(origin: p, size: bounds.size) }
+    /// In which directions it can go.
+    public final var scrollMode = CAScrollLayerScrollMode.both
+    public final func scroll(to p: CGPoint) {
+        let isX = scrollMode == .both || scrollMode == .horizontally, isY = scrollMode == .both || scrollMode == .vertically
+        bounds = CGRect(origin: CGPoint(x: isX ? p.x : bounds.minX, y: isY ? p.y : bounds.minY), size: bounds.size)
+    }
     /// As far as it takes to see a rectangle.
     public final func scroll(to r: CGRect) {
         let b = bounds

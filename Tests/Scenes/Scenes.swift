@@ -1,5 +1,6 @@
 // The same source is compiled twice: with Apple's Core Animation, and with this package.
 #if APPLE
+import CoreImage
 import QuartzCore
 #else
 import CA
@@ -47,6 +48,15 @@ private func image(_ w: Int, _ h: Int) -> CGImage {
     a.fromValue = from; a.toValue = to; a.byValue = by; a.duration = 1; a.timingFunction = CAMediaTimingFunction(name: f)
     return a
 }
+
+#if APPLE
+private func blur(_ r: Double) -> [Any] { [CIFilter(name: "CIGaussianBlur", parameters: ["inputRadius": r])!] }
+private func mode(_ n: String) -> Any { n }
+#else
+private func blur(_ r: Double) -> [CAFilter] { [.gaussianBlur(radius: r)] }
+private func mode(_ n: String) -> CACompositingFilter { CACompositingFilter(rawValue: n) }
+#endif
+@MainActor private func stripes(in r: CALayer) { for i in 0..<10 { _ = box(CGFloat(i) * 20, 0, 10, 200, i % 2 == 0 ? red : yellow, in: r) } }
 
 public let scenes: [Scene] = [
     Scene("boxes") { r in _ = box(10, 10, 80, 50, red, in: r); _ = box(50, 40, 100, 80, rgb(0.1, 0.35, 0.9, 0.5), in: r); _ = box(30.5, 130.25, 50, 40.5, green, in: r) },
@@ -182,4 +192,47 @@ public let scenes: [Scene] = [
         a.fromValue = CGPath(rect: CGRect(x: 20, y: 20, width: 40, height: 40), transform: nil); a.toValue = CGPath(rect: CGRect(x: 60, y: 80, width: 120, height: 80), transform: nil)
         l.add(a, forKey: nil)
     },
+    Scene("a blurred layer") { r in stripes(in: r); let l = box(50, 50, 80, 80, blue, in: r); l.filters = blur(6) },
+    Scene("a very soft layer") { r in let l = box(60, 60, 80, 80, blue, in: r); l.filters = blur(20) },
+    Scene("ways to go together") { r in
+        stripes(in: r)
+        let all = ["multiplyBlendMode", "screenBlendMode", "overlayBlendMode", "darkenBlendMode", "lightenBlendMode", "colorDodgeBlendMode", "colorBurnBlendMode", "softLightBlendMode",
+                   "hardLightBlendMode", "differenceBlendMode", "exclusionBlendMode", "hueBlendMode", "saturationBlendMode", "colorBlendMode", "luminosityBlendMode"]
+        for (i, n) in all.enumerated() { let l = box(CGFloat(i % 4) * 50 + 5, CGFloat(i / 4) * 50 + 5, 40, 40, rgb(0.3, 0.6, 0.8, i % 2 == 0 ? 1 : 0.6), in: r); l.compositingFilter = mode(n) }
+    },
+    Scene("kept as a picture") { r in
+        let l = box(40, 40, 120, 80, blue, in: r); l.cornerRadius = 20; l.shouldRasterize = true; l.setAffineTransform(CGAffineTransform(rotationAngle: 0.3)); _ = box(20, 20, 40, 90, yellow, in: l); l.opacity = 0.7
+    },
+    Scene("turned by a number", at: 10.4) { r in let a = basic("transform", 0, 2); a.valueFunction = CAValueFunction(name: .rotateZ); animated(r, a) },
 ]
+
+/// Many sparks. Where each is, is left to chance, so only all of them together can be compared.
+public let sparks = Scene("sparks", at: 10) { r in
+    let l = CAEmitterLayer(), c = CAEmitterCell()
+    l.frame = CGRect(x: 0, y: 0, width: 200, height: 200); l.emitterPosition = CGPoint(x: 40, y: 60); l.beginTime = 1; l.emitterShape = .rectangle; l.emitterMode = .volume; l.emitterSize = CGSize(width: 20, height: 10)
+    c.contents = dot(); c.birthRate = 500; c.lifetime = 2; c.lifetimeRange = 1; c.velocity = 50; c.velocityRange = 20; c.emissionLongitude = 0.4; c.emissionRange = 0.6; c.yAcceleration = 25
+    c.scale = 0.5; c.scaleRange = 0.2; c.scaleSpeed = 0.1; c.color = rgb(0, 0, 0, 0.5); c.alphaSpeed = -0.15
+    l.emitterCells = [c]; r.addSublayer(l)
+}
+private func dot() -> CGImage {
+    let c = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.setFillColor(rgb(1, 1, 1)); c.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    return c.makeImage()!
+}
+
+/// A change of what has been shown, and what is seen on the way.
+public struct Change: Sendable {
+    public let before: Scene, after: @MainActor @Sendable (CALayer) -> Void
+    init(_ type: CATransitionType, _ way: CATransitionSubtype, at time: Double) {
+        before = Scene("\(type.rawValue) \(way.rawValue) \(time)", at: time) { r in let l = box(30, 30, 140, 120, yellow, in: r); l.masksToBounds = true; _ = box(20, 20, 60, 60, red, in: l) }
+        after = { r in
+            let l = r.sublayers![0]
+            l.sublayers![0].removeFromSuperlayer(); l.backgroundColor = green; _ = box(60, 40, 50, 60, blue, in: l)
+            let t = CATransition()
+            t.type = type; t.subtype = way; t.duration = 1; t.beginTime = 10; t.fillMode = .both; t.isRemovedOnCompletion = false
+            t.timingFunction = CAMediaTimingFunction(name: .linear)
+            l.add(t, forKey: "transition")
+        }
+    }
+}
+public let changes = [CATransitionType.fade, .push, .moveIn, .reveal].flatMap { type in [(CATransitionSubtype.fromLeft, 10.3), (.fromRight, 10.7)].map { Change(type, $0.0, at: $0.1) } }

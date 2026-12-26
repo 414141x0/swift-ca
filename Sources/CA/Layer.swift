@@ -16,7 +16,7 @@ final class Node {
     var children: [CALayer] = [], mask: CALayer?, parent: Node?
     var marks: Marks = [.values, .tree]
     /// Its place in the lists of a context, and which one.
-    var slot = -1, context = 0
+    var slot = -1, context = 0, rare: Rare?
     /// Who has made the animations, by their numbers.
     var makers: [Int: (animation: CAAnimation, completion: CATransaction.Completion?, hasStarted: Bool)] = [:], numbers = 0
     #if !hasFeature(Embedded)
@@ -25,8 +25,11 @@ final class Node {
 
     /// Where it is in the layer it is in, or -1 for its mask, as of the last commit. Which of those in it have something new, by that number.
     var index = 0, news: [Int] = []
+    /// Whether something has changed besides its place.
+    var isOther = true
 
-    func mark(_ m: Marks) {
+    func mark(_ m: Marks, moves: Bool = false) {
+        if m.contains(.values) && !moves { isOther = true }
         var n = self, m = m
         while true {
             let wasClean = n.marks.isEmpty
@@ -86,8 +89,13 @@ open class CALayer: CAMediaTiming {
     /// Changes a value, and animates that if the layer is shown and nobody has forbidden it.
     final func change(_ p: Property, _ edit: (inout LayerValues) -> Void) {
         let state = CATransaction.state, isShown = node.slot >= 0 && !state.isDisabled, old = isShown ? node.values[p] : nil
+        let size = p == .bounds ? bounds.size : .zero
         edit(&node.values)
-        node.mark(p == .zPosition ? [.values, .tree] : p == .bounds ? [.values, .layout] : .values)
+        node.mark(p == .zPosition ? [.values, .tree] : p == .bounds ? [.values, .layout] : .values, moves: p.moves)
+        if p == .bounds, bounds.size != size {
+            if !node.children.isEmpty { resizeSublayers(withOldSize: size) }
+            if needsDisplayOnBoundsChange { setNeedsDisplay() }
+        }
         guard let old, let a = action(forKey: p.rawValue) else { return }
         if a.duration <= 0 { a.duration = state.duration ?? a.ownDuration; if a.duration <= 0 { a.duration = 0.25 } }
         if a.timingFunction == nil, !(a is CASpringAnimation) { a.timingFunction = state.curve ?? CAMediaTimingFunction(.standard) }
@@ -97,6 +105,15 @@ open class CALayer: CAMediaTiming {
     ///
     /// Its values are filled in, unless it has some. This one lets everything fade and move over a quarter of a second.
     open func action(forKey key: String) -> CAAnimation? {
+        if let r = node.rare {
+            for a in [r.delegate?.action(for: self, forKey: key), r.actions[key]] { switch a { case .animation(let a): return a; case CALayerAction.none?: return nil; default: break } }
+        }
+        return Self.defaultAction(forKey: key)
+    }
+    /// What a key path of a new layer leads to.
+    open class func defaultValue(forKey key: String) -> CAValue? { Target(key)?.value(in: LayerValues()) }
+    /// The animation for a property that nobody has said anything about.
+    open class func defaultAction(forKey key: String) -> CAAnimation? {
         switch Property(rawValue: key) {
         case nil, .contents, .contentsScale, .masksToBounds, .doubleSided, .instanceCount: nil
         default: CABasicAnimation(keyPath: key)
@@ -164,6 +181,7 @@ open class CALayer: CAMediaTiming {
     /// How many pixels of the picture there are in a point.
     public final var contentsScale: CGFloat { get { node.values.contentsScale } set { node.values.contentsScale = max(newValue, 1e-3); node.mark(.values) } }
     public final var contentsGravity: CALayerContentsGravity { get { node.values.gravity } set { node.values.gravity = newValue; node.mark(.values) } }
+    public final var minificationFilter: CALayerContentsFilter { get { node.values.isSharpSmaller ? .nearest : .linear } set { node.values.isSharpSmaller = newValue == .nearest; node.mark(.values) } }
     public final var magnificationFilter: CALayerContentsFilter { get { node.values.isSharp ? .nearest : .linear } set { node.values.isSharp = newValue == .nearest; node.mark(.values) } }
 
     /// What a key path such as `transform.rotation.z` leads to, or `nil` if it leads nowhere.
@@ -332,7 +350,7 @@ open class CALayer: CAMediaTiming {
         node.eachNew { $0.layoutIfNeeded() }
     }
     /// Gives the layers in it their places. Called before it is shown, when its size or its layers have changed.
-    open func layoutSublayers() {}
+    open func layoutSublayers() { delegate?.layoutSublayers(of: self) }
     public final func setNeedsDisplay() { node.mark(.display) }
     public final func needsDisplay() -> Bool { node.marks.contains(.display) }
     public final func displayIfNeeded() {
@@ -341,6 +359,7 @@ open class CALayer: CAMediaTiming {
     }
     /// Gets a new picture: what ``draw(in:)`` draws, with as many pixels as ``contentsScale`` says.
     open func display() {
+        if let d = delegate, d.display(self) { return }
         let b = bounds, k = contentsScale, w = Int((b.width * k).rounded(.up)), h = Int((b.height * k).rounded(.up))
         guard w > 0, h > 0, w <= 16384, h <= 16384, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
@@ -349,5 +368,7 @@ open class CALayer: CAMediaTiming {
         node.values.contents = c.makeImage(); node.mark(.values)
     }
     /// Draws its picture. Say ``setNeedsDisplay()`` when there is another one.
-    open func draw(in context: CGContext) {}
+    open func draw(in context: CGContext) { delegate?.draw(self, in: context) }
+    /// The size it would like to have, which is the one it has unless a layer knows better.
+    open func preferredFrameSize() -> CGSize { bounds.size }
 }

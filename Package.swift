@@ -16,7 +16,7 @@ let package = Package(
         .library(name: "CARendering", targets: ["CARendering"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.1.0"),
+        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.2.0"),
         .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.2.1"),
     ],
     targets: [

@@ -15,11 +15,14 @@ nonisolated package struct Track: Sendable {
     var isImplicit = false
     /// Which one of those a layer has had, to find who has made it.
     var number = 0
+    /// Makes a transform of its numbers.
+    var function: CAValueFunction?
 
     enum Action: Sendable {
         case values(Target, Keyframes)
         case ends(Target, Ends, Spring?, velocity: Double)
         case group([Track])
+        case transition(Transition)
         case nothing
     }
     /// From where to where. What isn't said is what the layer has.
@@ -88,7 +91,17 @@ nonisolated package struct Track: Sendable {
         case .values(let t, _): t.property.changesShape
         case .ends(let t, _, _, _): t.property.changesShape
         case .group(let all): all.contains { $0.changesShape }
-        case .nothing: false
+        case .nothing, .transition: false
+        }
+    }
+    /// Whether the layer only goes somewhere else, or fades.
+    package var onlyMoves: Bool {
+        switch action {
+        case .values(let t, _): t.property.moves
+        case .ends(let t, _, _, _): t.property.moves
+        case .group(let all): all.allSatisfy { $0.onlyMoves }
+        case .transition: false
+        case .nothing: true
         }
     }
     /// Whether it changes a property.
@@ -97,7 +110,7 @@ nonisolated package struct Track: Sendable {
         case .values(let t, _): t.property == p
         case .ends(let t, _, _, _): t.property == p
         case .group(let all): all.contains { $0.concerns(p) }
-        case .nothing: false
+        case .nothing, .transition: false
         }
     }
 
@@ -107,15 +120,21 @@ nonisolated package struct Track: Sendable {
         var x = p.share; let turn = p.turn
         if let curve { x = curve.value(at: x) }
         switch action {
-        case .nothing: break
+        case .nothing, .transition: break
         case .group(let all): for a in all { a.apply(at: x * clock.duration, to: &v) }
         case .ends(let target, let ends, let spring, let velocity):
             if let spring { x = spring.value(initialVelocity: velocity, time: x * clock.duration) }
-            target.set(ends.at(x, turn: turn, over: target.value(in: v)), in: &v)
+            if let function {
+                var e = ends
+                e.isAdditive = false
+                let made = function.transform(e.at(x, turn: turn, over: .vector(.zero)))
+                target.set(ends.isAdditive ? target.value(in: v).adding(made) : made, in: &v)
+            } else { target.set(ends.at(x, turn: turn, over: target.value(in: v)), in: &v) }
         case .values(let target, let frames):
             guard let f = frames.at(x) else { return }
             var now = f.value; let angle = f.angle
             if frames.isCumulative, turn > 0, let last = frames.values.last { now = now.adding(last, times: turn) }
+            if let function { now = function.transform(now) }
             target.set(frames.isAdditive ? target.value(in: v).adding(now) : now, in: &v)
             if !frames.angles.isEmpty { v.transform = CATransform3D.rotation(angle, x: 0, y: 0, z: 1).concatenating(v.transform) }
         }
