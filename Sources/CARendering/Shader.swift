@@ -1,0 +1,178 @@
+// CARendering/Shader.swift
+// The one shader.
+
+enum Shader {
+    /// Each instance is a rectangle on a plane that can be anywhere in space. What is outside of its clips isn't painted, whichever way they are turned:
+    /// each clip is a rectangle on a plane of its own, and knows the one around it.
+    ///
+    /// Textures are found by their addresses. Where there are none, as in simulators, they are bound.
+    static func metal(isBound: Bool) -> String { (isBound ? "#define BOUND\n" : "") + source }
+
+    private static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    enum { box, border, picture, shape, gradient, shadow, group, placed };
+
+    struct Instance {
+        float4 x, y, o;        // the plane: where a step to the right and a step down lead, and the origin; then kind, radius, corners
+        float4 rect;           // left, top, width, height on the plane
+        float4 color;          // premultiplied
+        float4 other;          // part of a texture: left, top, width, height. Or where a gradient starts and ends
+        float4 more;           // width of the border, sigma of a shadow, or kind of gradient; first stop; number of stops; clip
+    };
+    struct Clip { float4 x, y, o; float4 rect; };      // from the screen to its plane; then the clip around it, radius, corners
+
+    struct Arguments {
+        const device Instance* instances;
+        const device Clip* clips;
+        const device float4* stops;                    // colour, not multiplied by its opacity, and place
+        float2 size, origin;
+    #ifndef BOUND
+        texture2d<float> atlas, image, mask;
+    #endif
+    };
+    struct Corner {
+        float4 position [[position]];
+        float2 at, from;
+        uint n [[flat]];
+    };
+
+    vertex Corner ca_vertex(uint v [[vertex_id]], uint n [[instance_id]], constant Arguments& a [[buffer(0)]]) {
+        const device Instance& i = a.instances[n];
+        int kind = i.x.w;
+        float2 unit = float2(v & 1, v >> 1);
+        float3 middle = i.x.xyz * (i.rect.x + i.rect.z / 2) + i.y.xyz * (i.rect.y + i.rect.w / 2) + i.o.xyz;
+        float2 c = middle.xy / middle.z;
+        // A pixel more on each side, for soft edges.
+        float2 grow = kind == placed || kind == group || kind == shape ? 0 : abs(middle.z) / max(float2(length(i.x.xy - c * i.x.z), length(i.y.xy - c * i.y.z)), 1e-6);
+        grow = min(grow, 1e4);
+        if (kind == shadow) { grow += i.more.x * 3; }
+        float2 p = i.rect.xy + unit * i.rect.zw + (unit * 2 - 1) * grow;
+        float3 q = i.x.xyz * p.x + i.y.xyz * p.y + i.o.xyz;
+        q.xy = (q.xy - a.origin * q.z) * 2 / a.size - q.z;
+        return { float4(q.x, -q.y, 0, q.z), p, i.other.xy + (p - i.rect.xy) / max(i.rect.zw, 1e-6) * i.other.zw, n };
+    }
+
+    struct Edge { float d; float2 n; };
+    // How far a point is outside of a rectangle with round corners, and which way the edge faces there. `corners` says which are round, and
+    // with 16 that they bend slowly, as those of `RoundedRectangle(style: .continuous)`: up to 1.4 % of the radius inside of the circle,
+    // the middle as a polynomial, and the way there as the cubic it is, in two steps of Newton's method.
+    static Edge edge(float2 at, float4 rect, float r, int corners) {
+        float2 extent = rect.zw / 2, p = at - rect.xy - extent, side = select(float2(-1), float2(1), p >= 0);
+        if (!((corners >> ((p.x >= 0 ? 1 : 0) + (p.y >= 0 ? 2 : 0))) & 1)) { r = 0; }
+        r = min(r, min(extent.x, extent.y));
+        float2 q = abs(p) - extent + r;
+        float d = length(max(q, 0)) + min(max(q.x, q.y), 0.0) - r;
+        float2 n = max(q.x, q.y) > 0 ? normalize(max(q, 1e-6)) : q.x > q.y ? float2(1, 0) : float2(0, 1);
+        if (r <= 0 || !(corners & 16) || max(q.x, q.y) <= 0) { return { d, n * side }; }
+        bool isSteep = q.x > q.y;
+        float2 rooms = saturate((extent / r - 1) / 0.52866), u = (isSteep ? q.yx : q) / r;
+        float room = isSteep ? rooms.y : rooms.x;
+        if (u.x <= -0.52866 * room) { return { d, n * side }; }
+        float2 h = normalize(float2(max(u.x, 0.0), u.y)), m;
+        float w = (h.y - h.x) * 0.70710678, e;
+        if (w < 0.39549) {
+            float w2 = w * w, turn = (0.07562172 + 0.04472888 * w2) * w * (h.x + h.y) * -0.70710678;
+            e = -0.00196382 + (0.03781086 + 0.01118222 * w2) * w2;
+            m = h + turn * float2(h.y, -h.x);
+        } else {
+            float start = 1 + 0.52866 * room, b1 = 0.96 + 0.12849 * room, b2 = 0.82 + 0.04841 * room, off = min(u.x, 0.0);
+            float3 k = float3(3 * (b1 - start), 3 * (start - 2 * b1 + b2), 0.63149 - start + 3 * (b1 - b2));
+            float t = saturate((start - 1 + (u.x < 0 ? u.x : h.x)) / (start - 0.63149)), x, y, dx, dy;
+            for (int i = 0; i < 3; i++) {
+                x = start + t * (k.x + t * (k.y + t * k.z)); y = 0.07491 * t * t * t;
+                dx = k.x + t * (2 * k.y + 3 * k.z * t); dy = 0.22473 * t * t;
+                if (i < 2) { t = saturate(t - ((1 - x) * h.y - (1 - y) * h.x - off) / (-dx * h.y + dy * h.x)); }
+            }
+            e = u.x < 0 ? y : 1 - length(1 - float2(x, y));
+            m = normalize(float2(dy, -dx));
+        }
+        return { d + e * r, (isSteep ? m.yx : m) * side };
+    }
+    // How much of a pixel is inside. A step to the next pixel leads `dx` and `dy` far on the plane.
+    static float inside(Edge e, float2 dx, float2 dy) { return saturate(0.5 - e.d / max(length(float2(dot(e.n, dx), dot(e.n, dy))), 1e-6)); }
+
+    static float2 steps(float2 x) {
+        float2 s = sign(x), a = abs(x);
+        x = 1 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+        x *= x;
+        return s - s / (x * x);
+    }
+    // A row of the shadow is exact. The rows are added up in eight steps.
+    static float blurred(float2 p, float2 extent, float r, float sigma) {
+        float low = p.y - extent.y, high = p.y + extent.y;
+        float start = clamp(-3 * sigma, low, high), end = clamp(3 * sigma, low, high), h = (end - start) / 8, y = start + h / 2, sum = 0;
+        for (int i = 0; i < 8; i++) {
+            float d = min(extent.y - r - abs(p.y - y), 0.0), wide = extent.x - r + sqrt(max(0.0, r * r - d * d));
+            float2 part = 0.5 + 0.5 * steps((p.x + float2(-wide, wide)) * (0.70710678 / sigma));
+            sum += (part.y - part.x) * exp(-(y * y) / (2 * sigma * sigma)) / (2.50662827 * sigma) * h;
+            y += h;
+        }
+        return sum;
+    }
+
+    #ifdef BOUND
+    #define TEXTURES , texture2d<float> atlas [[texture(0)]], texture2d<float> image [[texture(1)]], texture2d<float> mask [[texture(2)]]
+    #else
+    #define TEXTURES
+    #endif
+    fragment float4 ca_fragment(Corner c [[stage_in]], constant Arguments& a [[buffer(0)]] TEXTURES) {
+    #ifndef BOUND
+        texture2d<float> atlas = a.atlas, image = a.image, mask = a.mask;
+    #endif
+        constexpr sampler smooth(coord::pixel, filter::linear, address::clamp_to_edge), sharp(coord::pixel, filter::nearest, address::clamp_to_edge);
+        const device Instance& i = a.instances[c.n];
+        int kind = i.x.w, corners = i.o.w;
+        float radius = i.y.w;
+        float2 dx = dfdx(c.at), dy = dfdy(c.at), fx = dfdx(c.from), fy = dfdy(c.from), screen = c.position.xy + a.origin;
+        float4 out = i.color;
+        switch (kind) {
+        case box: out *= inside(edge(c.at, i.rect, radius, corners), dx, dy); break;
+        case border: {
+            Edge e = edge(c.at, i.rect, radius, corners), in = { -(e.d + i.more.x), e.n };
+            out *= inside(e, dx, dy) * inside(in, dx, dy);
+            break;
+        }
+        case picture: {
+            // Four looks at most in each direction, so that small pictures of large ones don't flicker.
+            float2 at = clamp(c.from, i.other.xy + min(0.5, abs(i.other.zw) / 2) * sign(i.other.zw), i.other.xy + i.other.zw - min(0.5, abs(i.other.zw) / 2) * sign(i.other.zw));
+            float far = max(length(fx), length(fy));
+            int n = clamp(int(ceil(far / 2)), 1, 4);
+            float4 sum = 0;
+            for (int y = 0; y < n; y++) { for (int x = 0; x < n; x++) {
+                float2 p = at + fx * ((x + 0.5) / n - 0.5) + fy * ((y + 0.5) / n - 0.5);
+                sum += i.more.x > 0 ? image.sample(sharp, p) : image.sample(smooth, p);
+            } }
+            Edge e = edge(c.at, i.rect, 0, 0);
+            out *= sum / (n * n) * inside(e, dx, dy);
+            break;
+        }
+        case shape: case placed: out *= atlas.sample(smooth, c.from).r; break;
+        case gradient: {
+            float2 u = (c.at - i.rect.xy) / i.rect.zw, s = i.other.xy, e = i.other.zw, w = e - s;
+            float t;
+            if (i.more.x < 0.5) { t = dot(u - s, w) / max(dot(w, w), 1e-9); }
+            else if (i.more.x < 1.5) { t = length((u - s) / max(abs(w), 1e-6)); }
+            else { float g = atan2(u.y - s.y, u.x - s.x) - atan2(w.y, w.x); t = fract(g / 6.28318531); }
+            const device float4* l = a.stops + uint(i.more.y);
+            int n = i.more.z, k = 0;
+            while (k < n && l[k * 2 + 1].x <= t) { k++; }
+            float4 color = k == 0 ? l[0] : k == n ? l[(n - 1) * 2] : mix(l[(k - 1) * 2], l[k * 2], (t - l[k * 2 - 1].x) / max(l[k * 2 + 1].x - l[k * 2 - 1].x, 1e-6));
+            out *= float4(color.rgb * color.a, color.a) * inside(edge(c.at, i.rect, radius, corners), dx, dy);
+            break;
+        }
+        case shadow: out *= blurred(c.at - i.rect.xy - i.rect.zw / 2, i.rect.zw / 2, min(radius, min(i.rect.z, i.rect.w) / 2), max(i.more.x, 0.01)); break;
+        default: out *= image.sample(sharp, c.from); if (i.more.x > 0) { out *= mask.sample(sharp, c.from).a; }
+        }
+        for (int k = i.more.w; k >= 0;) {
+            const device Clip& l = a.clips[k];
+            float3 p = l.x.xyz * screen.x + l.y.xyz * screen.y + l.o.xyz;
+            float2 at = p.xy / p.z;
+            out *= inside(edge(at, l.rect, l.y.w, int(l.o.w)), (l.x.xy - at * l.x.z) / p.z, (l.y.xy - at * l.y.z) / p.z);
+            k = l.x.w;
+        }
+        return out;
+    }
+    """
+}
