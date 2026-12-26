@@ -1,6 +1,6 @@
 # swift-ca
 
-Layers that move, with the API of Core Animation: a tree of layers, implicit and explicit animations, transactions, shapes, gradients, masks, shadows and space, painted by the GPU. Written from scratch in memory-safe Swift. It works in Embedded Swift, needs no run loop and no other process, and stands on [swift-cg](https://github.com/414141x0/swift-cg) and [swift-gpu](https://github.com/414141x0/swift-gpu) only.
+Layers that move, with the API of Core Animation: a tree of layers, implicit and explicit animations, transactions, shapes, gradients, masks, shadows, filters, particles, text and space, painted by the GPU. Written from scratch in memory-safe Swift. It works in Embedded Swift, needs no run loop and no other process, and stands on [swift-cg](https://github.com/414141x0/swift-cg) and [swift-gpu](https://github.com/414141x0/swift-gpu) only, and for text on [swift-font](https://github.com/414141x0/swift-font).
 
 ```swift
 import CA
@@ -26,23 +26,27 @@ A commit is a value. Once the renderer has it, nobody has to do anything for thi
 
 | Module | |
 |---|---|
-| `CA` | `CALayer`, `CAShapeLayer`, `CAGradientLayer`, `CAReplicatorLayer`, `CATransformLayer`, `CAScrollLayer`, `CABasicAnimation`, `CASpringAnimation`, `CAKeyframeAnimation`, `CAAnimationGroup`, `CATransaction`, `CAMediaTiming`, `CATransform3D` |
+| `CA` | `CALayer`, `CAShapeLayer`, `CAGradientLayer`, `CAReplicatorLayer`, `CATransformLayer`, `CAScrollLayer`, `CAEmitterLayer`, `CABasicAnimation`, `CASpringAnimation`, `CAKeyframeAnimation`, `CAAnimationGroup`, `CATransition`, `CAFilter`, `CATransaction`, `CAMediaTiming`, `CATransform3D` |
 | `CARendering` | `CARenderer`: paints a scene with any `GPUDevice` |
+| `CAText` | `CATextLayer`: text in any language, wrapped, aligned and cut as you like, with styles |
 | `Timing` | `UnitCurve` and `Spring`, to use by themselves. Depends on nothing |
 
 ## How close it is
 
-The tests build 57 scenes from one file, compiled once with Apple's Core Animation and once with this package, and compare the pictures: corners of both curves, clips in clips, perspective, masks, shadows, gradients, dashes, and animations at a moment on their way. On average, a colour is less than a quarter of a level out of 255 apart, most of it because our edges are a little sharper.
+The tests build 63 scenes from one file, compiled once with Apple's Core Animation and once with this package, and compare the pictures: corners of both curves, clips in clips, perspective, masks, shadows, gradients, dashes, particles, transitions, and animations at a moment on their way. On average, a colour is less than a quarter of a level out of 255 apart, most of it because our edges are a little sharper.
 
 ## Where it differs
 
 - Time and frames are yours. There is a `CAContext` for a tree, and `presentation(atTime:)` instead of `presentation()`.
 - y points down, on every platform.
 - Values of animations are anything that is `CAAnimatable`, not `Any`: numbers, points, sizes, rectangles, colours, transforms, paths, pictures. What can't be animated doesn't compile.
-- Layers have no delegate. Override `action(forKey:)`, `layoutSublayers()` and `draw(in:)`.
+- `CALayerDelegate` answers with values: `display(_:)` says whether it has done it, and `action(for:forKey:)` is `.standard`, `.none` or an animation.
+- Filters are `CAFilter`, such as `.gaussianBlur(radius: 8)` or `.saturation(0.5)`, and not those of Core Image. `filters`, `backgroundFilters` and `compositingFilter` take them.
+- `CATextLayer` has no font until it gets one, and takes a `String` or an `AttributedText` of swift-font.
+- `render(in:)` draws everything flat, without filters and particles.
 - `superlayer` isn't there in Embedded Swift, which has no weak references.
 - A shadow comes from the layer's rectangle, its shape or its `shadowPath`, and not from what is in it.
-- Not there yet: `CAEmitterLayer`, `CATextLayer`, `CATransition`, filters, and `shouldRasterize`.
+- Left out: `CATiledLayer`, `CAConstraint`, `CADisplayLink`, `CAMetalLayer` and `isGeometryFlipped`.
 
 ## Speed
 
@@ -52,15 +56,15 @@ The tests build 57 scenes from one file, compiled once with Apple's Core Animati
 |---|---|---|
 | Making them | 6 | 28 |
 | One changes: commit | 0.001 | 0.2 |
-| All change: commit | 3 to 5 | 2.4 |
-| A frame while all fade and move | 3.9 | 12 |
-| of which the GPU | 0.3 | |
+| All change: commit | 4.7 | 2.4 |
+| A frame while all fade and move | 4.1 | 12 |
+| of which the GPU | 0.5 | |
 | A frame in which nothing is new | 0 | |
 
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-ca.git", from: "0.1.0")
+.package(url: "https://github.com/414141x0/swift-ca.git", from: "0.2.0")
 ```
 
 and `.product(name: "CA", package: "swift-ca")` and `"CARendering"` to the target. Needs Swift 6.4.

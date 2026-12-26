@@ -14,19 +14,22 @@ let package = Package(
         .library(name: "Timing", targets: ["Timing"]),
         .library(name: "CA", targets: ["CA"]),
         .library(name: "CARendering", targets: ["CARendering"]),
+        .library(name: "CAText", targets: ["CAText"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.2.0"),
+        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.3.0"),
+        .package(url: "https://github.com/414141x0/swift-font.git", from: "0.3.0"),
         .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.2.1"),
     ],
     targets: [
         .target(name: "Timing", swiftSettings: safe),
         .target(name: "CA", dependencies: ["Timing"] + cg, swiftSettings: main),
         .target(name: "CARendering", dependencies: ["CA", "Timing", .product(name: "GPU", package: "swift-gpu")] + cg, swiftSettings: safe),
+        .target(name: "CAText", dependencies: ["CA", "FontCore", "FontDrawing", "FontLayout", "FontText"].map { $0 == "CA" ? "CA" : .product(name: $0, package: "swift-font") } + cg, swiftSettings: main),
         .executableTarget(name: "Bench", dependencies: ["CA", "CARendering", .product(name: "GPUMetal", package: "swift-gpu")] + cg, swiftSettings: main),
         // The same file twice: once with Apple's Core Animation, and once with this.
         .target(name: "AppleScenes", path: "Tests/AppleScenes", swiftSettings: [.define("APPLE"), .swiftLanguageMode(.v5)]),
         .target(name: "OwnScenes", dependencies: ["CA"] + cg, path: "Tests/OwnScenes", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "CATests", dependencies: ["CA", "CARendering", "Timing", "AppleScenes", "OwnScenes", .product(name: "GPUMetal", package: "swift-gpu")] + cg, swiftSettings: safe),
+        .testTarget(name: "CATests", dependencies: ["CA", "CARendering", "CAText", "Timing", "AppleScenes", "OwnScenes", .product(name: "GPUMetal", package: "swift-gpu"), .product(name: "FontText", package: "swift-font")] + cg, swiftSettings: safe),
     ]
 )

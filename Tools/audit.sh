@@ -11,13 +11,13 @@ flags=(-O -wmo -parse-as-library -enable-experimental-feature Embedded -enable-e
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages(N) $root/.build/checkouts)
 failed=0
-for m in SIMDKit Raster CG GPU Timing CA CARendering; do
+for m in SIMDKit Raster CG GPU Timing CA CARendering ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontLayout FontDrawing FontText CAText; do
     own=($root/Sources/$m(N))
     sources=($own $^packages/*/Sources/$m(N))
     # Embedded Swift has no main actor. Its programs have one thread, or keep layers on one themselves: that is what language mode 5 leaves to them.
-    [[ $m == CA ]] && version=5 || version=6
+    [[ $m == CA || $m == CAText ]] && version=5 || version=6
     package=$([[ -n $own ]] && print swift_ca || print others)
-    [[ $m == SIMDKit || $m == Raster || $m == CG ]] && package=swift_cg
+    [[ $m == SIMDKit || $m == Raster || $m == CG || $m == *Codecs ]] && package=swift_cg
     if $swiftc $flags -swift-version $version -package-name $package -module-name $m -emit-module -emit-module-path $out/$m.swiftmodule \
         -emit-object -o $out/$m.o $sources[1]/**/*.swift 2> $out/log; then
         print "$m: ok ($(stat -f %z $out/$m.o) bytes)"
