@@ -37,14 +37,14 @@ import Testing
         return p
     }
     static func own(_ s: OwnScenes.Scene, then change: ((CA.CALayer) -> Void)? = nil) throws -> [UInt8] {
-        var gpu = try MetalDevice(device), r = try CARendering.CARenderer(&gpu)
+        let gpu = try MetalDevice(device); var r = try CARendering.CARenderer(gpu)
         let root = CA.CALayer(), context = CAContext(layer: root), target = try gpu.makeTexture(width: size, height: size, format: .bgra8)
         root.frame = CG.CGRect(x: 0, y: 0, width: size, height: size); root.backgroundColor = CG.CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
         s.build(root)
         r.apply(try #require(context.commit(atTime: s.time)))
         #expect(context.commit(atTime: s.time) == nil)
         if let change { CA.CATransaction.begin(); CA.CATransaction.setDisableActions(true); change(root); CA.CATransaction.commit(); r.apply(try #require(context.commit(atTime: s.time))) }
-        let f = try r.frame(atTime: s.time, width: size, height: size, with: &gpu)
+        let f = try r.frame(atTime: s.time, width: size, height: size)
         try gpu.wait(for: gpu.submit(f.before + [GPUPass(target: target, clearColor: .zero, draws: f.draws)]))
         return try gpu.pixels(of: target)
     }

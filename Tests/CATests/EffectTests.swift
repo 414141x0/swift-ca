@@ -13,7 +13,7 @@ import Testing
         let root = CALayer(), context: CAContext, target: GPUTexture
         var gpu: MetalDevice, renderer: CARenderer<MetalDevice>, time = 0.0
         init() throws {
-            gpu = try MetalDevice(); renderer = try CARenderer(&gpu); target = try gpu.makeTexture(width: Self.size, height: Self.size, format: .bgra8)
+            gpu = try MetalDevice(); renderer = try CARenderer(gpu); target = try gpu.makeTexture(width: Self.size, height: Self.size, format: .bgra8)
             root.frame = CGRect(x: 0, y: 0, width: Self.size, height: Self.size); root.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
             context = CAContext(layer: root)
         }
@@ -24,7 +24,7 @@ import Testing
         /// Paints it, and returns how many passes that took.
         @discardableResult func show(at t: Double) throws -> Int {
             if let c = context.commit(atTime: t) { renderer.apply(c) }
-            let f = try renderer.frame(atTime: t, width: Self.size, height: Self.size, with: &gpu)
+            let f = try renderer.frame(atTime: t, width: Self.size, height: Self.size)
             try gpu.wait(for: gpu.submit(f.before + [GPUPass(target: target, clearColor: .zero, draws: f.draws)]))
             return f.before.count
         }

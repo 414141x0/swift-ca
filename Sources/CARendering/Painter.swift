@@ -42,12 +42,12 @@ struct Painter<Device: GPUDevice>: ~Copyable {
         var offset = SIMD2<Double>.zero
     }
 
-    mutating func paint(_ scene: borrowing CAScene, atTime time: Double, on target: GPUTexture, width: Int, height: Int, scale: Double, with device: inout Device) throws(GPUError) {
+    mutating func paint(_ scene: borrowing CAScene, atTime time: Double, on target: GPUTexture, width: Int, height: Int, scale: Double) throws(GPUError) {
         paint.removeAll()
         if scene.entries.isEmpty { return }
         open = [Paint.Pass(target: target, area: PixelRect(x: 0, y: 0, width: width, height: height))]
         isApart = false
-        try layer(0, Place(plane: .scale(scale), time: time), scene, &device)
+        try layer(0, Place(plane: .scale(scale), time: time), scene)
         let last = open.removeLast()
         paint.passes.append(last)
         if isApart {
@@ -60,10 +60,10 @@ struct Painter<Device: GPUDevice>: ~Copyable {
     // MARK: Layers
 
     /// - Parameter isDone: Whether a transition of the layer itself has been taken care of.
-    mutating func layer(_ i: Int, _ at: Place, _ scene: borrowing CAScene, _ device: inout Device, isDone: Bool = false) throws(GPUError) {
+    mutating func layer(_ i: Int, _ at: Place, _ scene: borrowing CAScene, isDone: Bool = false) throws(GPUError) {
         let entry = scene.entries[i], record = scene.records[Int(entry.slot)], now = record.clock.local(at.time), v = record.values(at: now)
         if v.isHidden || v.opacity <= 0 { return }
-        if !isDone, let t = record.transition(at: now) { return try transition(t.transition, t.progress, i, at, v, scene, &device) }
+        if !isDone, let t = record.transition(at: now) { return try transition(t.transition, t.progress, i, at, v, scene) }
         var whole = at.space.map { v.placed.concatenating($0) } ?? v.placed, inside = at
         if at.offset != .zero { whole = CATransform3D.translation(x: at.offset.x, y: at.offset.y).concatenating(whole); inside.offset = .zero }
         let plane = Plane(whole).concatenating(at.plane)
@@ -80,7 +80,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
                 all.append((j, (b.x + b.z / 2) * t.m13 + (b.y + b.w / 2) * t.m23 + t.m43)); j = Int(scene.entries[j].end)
             }
             all.sort { $0.depth < $1.depth }
-            for k in all { try layer(k.entry, inside, scene, &device) }
+            for k in all { try layer(k.entry, inside, scene) }
             return
         }
         inside.plane = plane; inside.space = v.inner
@@ -95,7 +95,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
         let color = at.tint * (at.opacity * v.opacity), b2 = SIMD2(b.x + b.z / 2, b.y + b.w / 2)
         if let e = effects, !e.backgroundFilters.isEmpty, isSeen, let box {
             let scale = plane.scale(at: b2), part = box.intersection(area).grown(Self.reach(e.backgroundFilters, scale)).intersection(area)
-            let p = try behind(part, &device), done = try filtered(p, e.backgroundFilters, scale, &device)
+            let p = try behind(part), done = try filtered(p, e.backgroundFilters, scale)
             put(done.picture, color, clip: clip(plane, b, v.radius, Int(v.corners.rawValue) | (v.isContinuous ? 16 : 0), in: at.clip), matrix: done.matrix)
         }
         if let e = effects, e.isRasterized, !hasMask, let stamp = Self.stamp(i, scene) {
@@ -106,10 +106,10 @@ struct Painter<Device: GPUDevice>: ~Copyable {
             let part = content(i, v, alone, scene).grown(1)
             if part.width <= 8192 && part.height <= 8192 {
                 let slot = Int(entry.slot), have = store.kept(slot, stamp, part, s)
-                let texture = if let have { have } else { try store.keep(slot, stamp, part, s, &device) }
+                let texture = if let have { have } else { try store.keep(slot, stamp, part, s) }
                 if have == nil {
                     open.append(Paint.Pass(target: texture, area: part))
-                    try content(i, v, record, .scale(s), alone, scene, true, &device)
+                    try content(i, v, record, .scale(s), alone, scene, true)
                     paint.passes.append(open.removeLast())
                 }
                 let r = SIMD4<Double>(Double(part.x), Double(part.y), Double(part.width), Double(part.height))
@@ -125,27 +125,27 @@ struct Painter<Device: GPUDevice>: ~Copyable {
             let part = content(i, v, inside, scene).intersection(area.grown(more))
             if part.isEmpty { return }
             inside.opacity = 1; inside.tint = SIMD4(repeating: 1); inside.clip = -1
-            let whole = try apart(part, &device) { [inside] (p: inout Self, device: inout Device) throws(GPUError) in try p.content(i, v, record, plane, inside, scene, isSeen, &device) }
+            let whole = try apart(part) { [inside] (p: inout Self) throws(GPUError) in try p.content(i, v, record, plane, inside, scene, isSeen) }
             var mask: GPUTexture?
-            if hasMask { mask = try apart(part, &device) { [inside] (p: inout Self, device: inout Device) throws(GPUError) in try p.layer(i + 1, inside, scene, &device) }.texture }
+            if hasMask { mask = try apart(part) { [inside] (p: inout Self) throws(GPUError) in try p.layer(i + 1, inside, scene) }.texture }
             var done = (picture: whole, matrix: CAColorMatrix?.none)
             if !filters.isEmpty {
-                if let m = mask { done.picture = try apart(part, &device) { p, _ in p.put(whole, SIMD4(repeating: 1), clip: -1, mask: m) }; mask = nil }
-                done = try filtered(done.picture, filters, scale, &device)
+                if let m = mask { done.picture = try apart(part) { p in p.put(whole, SIMD4(repeating: 1), clip: -1, mask: m) }; mask = nil }
+                done = try filtered(done.picture, filters, scale)
             }
-            let way: Way = blend > 0 ? .blended(try behind(part, &device).texture, blend) : .over
+            let way: Way = blend > 0 ? .blended(try behind(part).texture, blend) : .over
             put(done.picture, color, clip: at.clip, mask: mask, matrix: done.matrix, way)
             return
         }
         inside.opacity *= v.opacity
-        try content(i, v, record, plane, inside, scene, isSeen, &device)
+        try content(i, v, record, plane, inside, scene, isSeen)
     }
 
-    private mutating func transition(_ t: Transition, _ x: Double, _ i: Int, _ at: Place, _ v: LayerValues, _ scene: borrowing CAScene, _ device: inout Device) throws(GPUError) {
+    private mutating func transition(_ t: Transition, _ x: Double, _ i: Int, _ at: Place, _ v: LayerValues, _ scene: borrowing CAScene) throws(GPUError) {
         let area = open[open.count - 1].area
         if t.type == .fade {
-            let new = try apart(area, &device) { (p: inout Self, device: inout Device) throws(GPUError) in try p.layer(i, at, scene, &device, isDone: true) }
-            let old = try apart(area, &device) { (p: inout Self, device: inout Device) throws(GPUError) in if let b = t.before { try p.layer(0, at, b.scene, &device) } }
+            let new = try apart(area) { (p: inout Self) throws(GPUError) in try p.layer(i, at, scene, isDone: true) }
+            let old = try apart(area) { (p: inout Self) throws(GPUError) in if let b = t.before { try p.layer(0, at, b.scene) } }
             return put(new, SIMD4(repeating: 1), clip: -1, .mixed(old.texture, 1 - x))
         }
         let way = switch t.subtype { case .fromRight: SIMD2(1.0, 0); case .fromTop: SIMD2(0, -1.0); case .fromBottom: SIMD2(0, 1.0); default: SIMD2(-1.0, 0) }, far = way * v.bounds.highHalf
@@ -153,18 +153,18 @@ struct Painter<Device: GPUDevice>: ~Copyable {
         if t.type != .reveal { new.offset = far * (1 - x) }
         if t.type != .moveIn { old.offset = far * -x }
         /// What comes is clear at first, and what goes is so in the end.
-        func one(_ p: inout Self, isNew: Bool, _ device: inout Device) throws(GPUError) {
+        func one(_ p: inout Self, isNew: Bool) throws(GPUError) {
             let share = min((isNew ? x : 1 - x) * 2, 1)
-            func body(_ p: inout Self, _ device: inout Device) throws(GPUError) {
-                if isNew { try p.layer(i, new, scene, &device, isDone: true) } else if let b = t.before { try p.layer(0, old, b.scene, &device) }
+            func body(_ p: inout Self) throws(GPUError) {
+                if isNew { try p.layer(i, new, scene, isDone: true) } else if let b = t.before { try p.layer(0, old, b.scene) }
             }
             if share <= 0 { return }
-            if share == 1 { return try body(&p, &device) }
-            p.put(try p.apart(area, &device, body), SIMD4(repeating: share), clip: -1)
+            if share == 1 { return try body(&p) }
+            p.put(try p.apart(area, body), SIMD4(repeating: share), clip: -1)
         }
         // What is revealed lies below what goes away.
-        try one(&self, isNew: t.type == .reveal, &device)
-        try one(&self, isNew: t.type != .reveal, &device)
+        try one(&self, isNew: t.type == .reveal)
+        try one(&self, isNew: t.type != .reveal)
     }
 
     /// How many things a layer paints itself.
@@ -196,7 +196,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
         return a.x * b.y - a.y * b.x >= 0
     }
 
-    mutating func content(_ i: Int, _ v: LayerValues, _ record: LayerRecord, _ plane: Plane, _ inside: Place, _ scene: borrowing CAScene, _ isSeen: Bool, _ device: inout Device) throws(GPUError) {
+    mutating func content(_ i: Int, _ v: LayerValues, _ record: LayerRecord, _ plane: Plane, _ inside: Place, _ scene: borrowing CAScene, _ isSeen: Bool) throws(GPUError) {
         let entry = scene.entries[i], b = v.bounds, corners = Int(v.corners.rawValue) | (v.isContinuous ? 16 : 0), slot = record.id
         func shown(_ c: SIMD4<Double>, _ k: Double = 1) -> SIMD4<Double> { SIMD4(c.x * c.w, c.y * c.w, c.z * c.w, c.w) * inside.tint * (inside.opacity * k) }
 
@@ -206,7 +206,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
             var path = v.shadowPath
             if path == nil, v.background.w == 0, case .shape(let s) = v.kind, s.fill.w > 0 { path = s.path }
             if let path {
-                try shape(path.path, .nonZero, sigma: v.shadowRadius, .init(slot: slot, part: 2, version: record.version), record.changesShape, o, color, inside.clip, &device)
+                try shape(path.path, .nonZero, sigma: v.shadowRadius, .init(slot: slot, part: 2, version: record.version), record.changesShape, o, color, inside.clip)
             } else if v.background.w > 0 || v.contents != nil {
                 add(.shadow, o, b, color: color, radius: v.radius, corners: corners, more: SIMD3(v.shadowRadius, 0, 0), clip: inside.clip)
             }
@@ -215,7 +215,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
         var inner = inside
         if v.clips { inner.clip = clip(plane, b, v.radius, corners, in: inside.clip) }
 
-        if isSeen, let image = v.contents, let texture = try store.texture(image, &device) { picture(SIMD2(Double(image.width), Double(image.height)), texture, v, inside.isFlipped ? Plane(v.over).concatenating(plane) : plane, shown(SIMD4(repeating: 1)), inner.clip) }
+        if isSeen, let image = v.contents, let texture = try store.texture(image) { picture(SIMD2(Double(image.width), Double(image.height)), texture, v, inside.isFlipped ? Plane(v.over).concatenating(plane) : plane, shown(SIMD4(repeating: 1)), inner.clip) }
         switch v.kind {
         case .gradient(let g) where isSeen && !g.colors.isEmpty:
             let first = paint.stops.count, n = g.colors.count
@@ -227,16 +227,16 @@ struct Painter<Device: GPUDevice>: ~Copyable {
             add(.gradient, plane, b, color: shown(SIMD4(repeating: 1)), radius: v.radius, corners: corners, other: SIMD4(lowHalf: g.start, highHalf: g.end), more: SIMD3(kind, Double(first), Double(n)), clip: inner.clip)
         case .shape(let s):
             guard let path = s.path else { break }
-            if s.fill.w > 0 { try shape(path.path, s.isEvenOdd ? .evenOdd : .nonZero, sigma: 0, .init(slot: slot, part: 0, version: record.version), record.changesShape, plane, shown(s.fill), inner.clip, &device) }
+            if s.fill.w > 0 { try shape(path.path, s.isEvenOdd ? .evenOdd : .nonZero, sigma: 0, .init(slot: slot, part: 0, version: record.version), record.changesShape, plane, shown(s.fill), inner.clip) }
             if s.stroke.w > 0 && s.width > 0 && s.start < s.end {
                 let style = StrokeStyle(width: Float(s.width), cap: s.cap, join: s.join, miterLimit: Float(s.miterLimit), dashes: s.dashes.map { Float($0) }, dashOffset: Float(s.phase))
                 let scale = Float(max(plane.scale(at: SIMD2(b.x + b.z / 2, b.y + b.w / 2)), 1e-3)), line = path.path.part(from: s.start, to: s.end, scale: scale).stroked(style, scale: scale)
-                try shape(line, .nonZero, sigma: 0, .init(slot: slot, part: 1, version: record.version), record.changesShape, plane, shown(s.stroke), inner.clip, &device)
+                try shape(line, .nonZero, sigma: 0, .init(slot: slot, part: 1, version: record.version), record.changesShape, plane, shown(s.stroke), inner.clip)
             }
-        case .surface(let id, let size) where isSeen: picture(size, GPUTexture(id: id), v, inside.isFlipped ? Plane(v.over).concatenating(plane) : plane, shown(SIMD4(repeating: 1)), inner.clip)
+        case .surface(let id, let address, let size) where isSeen: picture(size, GPUTexture(id: id, address: address), v, inside.isFlipped ? Plane(v.over).concatenating(plane) : plane, shown(SIMD4(repeating: 1)), inner.clip)
         case .emitter(let e):
             for q in e.particles(at: inside.time) {
-                guard let texture = try store.texture(q.look.contents, &device) else { continue }
+                guard let texture = try store.texture(q.look.contents) else { continue }
                 let t = CATransform3D.scale(x: q.scale, y: q.scale).concatenating(.rotation(q.angle, x: 0, y: 0, z: 1)).concatenating(.translation(x: q.at.x, y: q.at.y, z: q.at.z))
                 var color = shown(q.color)
                 // Light that covers nothing.
@@ -259,11 +259,11 @@ struct Painter<Device: GPUDevice>: ~Copyable {
                     one.time -= c.delay * Double(k)
                     let shade = pointwiseMin(pointwiseMax(color, .zero), SIMD4(repeating: 1))
                     one.tint *= SIMD4(shade.x * shade.w, shade.y * shade.w, shade.z * shade.w, shade.w)
-                    try layers(first, Int(entry.end), one, scene, &device)
+                    try layers(first, Int(entry.end), one, scene)
                     t = c.transform.concatenating(t); color += c.step
                 }
             } else {
-                try layers(first, Int(entry.end), inner, scene, &device)
+                try layers(first, Int(entry.end), inner, scene)
             }
         }
         // The border lies over everything.
@@ -271,9 +271,9 @@ struct Painter<Device: GPUDevice>: ~Copyable {
             add(.border, plane, b, color: shown(v.border), radius: v.radius, corners: corners, more: SIMD3(v.borderWidth, 0, 0), clip: inside.clip)
         }
     }
-    private mutating func layers(_ first: Int, _ end: Int, _ at: Place, _ scene: borrowing CAScene, _ device: inout Device) throws(GPUError) {
+    private mutating func layers(_ first: Int, _ end: Int, _ at: Place, _ scene: borrowing CAScene) throws(GPUError) {
         var j = first
-        while j < end { var at = at; if scene.entries[j].role == .backing { at.space = nil }; try layer(j, at, scene, &device); j = Int(scene.entries[j].end) }
+        while j < end { var at = at; if scene.entries[j].role == .backing { at.space = nil }; try layer(j, at, scene); j = Int(scene.entries[j].end) }
     }
 
     // MARK: What is painted
@@ -315,7 +315,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
     /// Paints how much of each pixel a shape covers. Where a shape is upright it is drawn for the pixels it falls on, so that it is as sharp as can be;
     /// where it is turned, and while the layer moves, a picture of it is.
     private mutating func shape(
-        _ path: Path, _ rule: FillRule, sigma: Double, _ key: Store<Device>.Key, _ changes: Bool, _ plane: Plane, _ color: SIMD4<Double>, _ clip: Int, _ device: inout Device
+        _ path: Path, _ rule: FillRule, sigma: Double, _ key: Store<Device>.Key, _ changes: Bool, _ plane: Plane, _ color: SIMD4<Double>, _ clip: Int
     ) throws(GPUError) {
         let r = path.bounds()
         if r.isEmpty || color.w <= 0 && color == .zero { return }
@@ -329,7 +329,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
             let seen = PixelRect(x: area.x - whole.x, y: area.y - whole.y, width: area.width, height: area.height), part = wide.width * wide.height < 1 << 18 ? wide : wide.intersection(seen)
             if part.isEmpty || wide.intersection(seen).isEmpty { return }
             key.scale = SIMD2(Float(kx), Float(ky)); key.offset = SIMD2(t.dx, t.dy); key.part4 = SIMD4(Int32(part.x), Int32(part.y), Int32(part.width), Int32(part.height))
-            guard let at = try store.mask(key, changes, part, &device, { builder in Self.cover(&builder, path, t, rule, part, soft) }) else { return }
+            guard let at = try store.mask(key, changes, part, { builder in Self.cover(&builder, path, t, rule, part, soft) }) else { return }
             add(.placed, .identity, SIMD4(Double(part.x + whole.x), Double(part.y + whole.y), Double(part.width), Double(part.height)), color: color, other: at.from, clip: clip, .init(atlas: at.texture))
             return
         }
@@ -341,7 +341,7 @@ struct Painter<Device: GPUDevice>: ~Copyable {
         let t = AffineTransform2D.scale(sx: Float(k), sy: Float(k)), more = Int((sigma * k * 3).rounded(.up)) + 1, all = PixelRect(around: path.bounds(t))
         let part = PixelRect(x: all.x - more, y: all.y - more, width: all.width + 2 * more, height: all.height + 2 * more)
         key.scale = SIMD2(repeating: Float(k)); key.isTurned = true
-        guard let at = try store.mask(key, changes, part, &device, { builder in Self.cover(&builder, path, t, rule, part, sigma * k) }) else { return }
+        guard let at = try store.mask(key, changes, part, { builder in Self.cover(&builder, path, t, rule, part, sigma * k) }) else { return }
         add(.shape, plane, SIMD4(Double(part.x), Double(part.y), Double(part.width), Double(part.height)) / k, color: color, other: at.from, clip: clip, .init(atlas: at.texture))
     }
 

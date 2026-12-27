@@ -30,6 +30,8 @@ enum Shader {
         float2 size, origin;
     #ifndef BOUND
         texture2d<float> atlas, image, mask;
+    #else
+        ulong atlas, image, mask;                      // they are bound
     #endif
     };
     struct Corner {

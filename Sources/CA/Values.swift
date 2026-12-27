@@ -203,7 +203,7 @@ nonisolated package struct LayerValues: Sendable {
         case space
         case shape(ShapeValues), gradient(GradientValues), copies(CopyValues), emitter(EmitterValues)
         /// A texture that the program paints itself, by its number.
-        case surface(texture: UInt32, size: SIMD2<Double>)
+        case surface(texture: UInt32, address: UInt64, size: SIMD2<Double>)
     }
     package struct ShapeValues: Sendable {
         package var path: CAPath?, fill = SIMD4<Double>(0, 0, 0, 1), isEvenOdd = false, stroke = SIMD4<Double>.zero

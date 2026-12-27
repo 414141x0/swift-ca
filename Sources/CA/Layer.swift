@@ -190,7 +190,7 @@ open class CALayer: CAMediaTiming {
     public final var magnificationFilter: CALayerContentsFilter { get { node.values.isSharp ? .nearest : .linear } set { node.values.isSharp = newValue == .nearest; node.mark(.values) } }
 
     /// Shows a texture of the program's own.
-    package final func setSurface(_ texture: UInt32?, size: SIMD2<Double>) { node.values.kind = texture.map { .surface(texture: $0, size: size) } ?? .plain; node.mark(.values) }
+    package final func setSurface(_ texture: (id: UInt32, address: UInt64)?, size: SIMD2<Double>) { node.values.kind = texture.map { .surface(texture: $0.id, address: $0.address, size: size) } ?? .plain; node.mark(.values) }
 
     /// What a key path such as `transform.rotation.z` leads to, or `nil` if it leads nowhere.
     public final func value(forKeyPath keyPath: String) -> CAValue? { Target(keyPath)?.value(in: node.values) }

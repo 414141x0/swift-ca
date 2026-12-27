@@ -15,11 +15,11 @@ card.cornerCurve = .continuous
 root.addSublayer(card)
 
 let context = CAContext(layer: root)
-var renderer = try CARenderer(&gpu)
+var renderer = try CARenderer(gpu)
 
 card.position.x += 100                                                             // moves there in a quarter of a second
 if let commit = context.commit(atTime: now) { renderer.apply(commit) }             // when something has changed
-let frame = try renderer.frame(atTime: now, width: 800, height: 600, with: &gpu)   // for every frame, on any thread
+let frame = try renderer.frame(atTime: now, width: 800, height: 600)   // for every frame, on any thread
 ```
 
 A commit is a value. Once the renderer has it, nobody has to do anything for things to move: every animation, springs too, is a function of time, so a frame that is late or missing changes nothing, and any moment can be painted.
@@ -47,7 +47,7 @@ The tests build 65 scenes from one file, compiled once with Apple's Core Animati
 - `superlayer` isn't there in Embedded Swift, which has no weak references.
 - A shadow comes from the layer's rectangle, its shape or its `shadowPath`, and not from what is in it.
 - `CATiledLayer` draws its tiles in the commit, as many as `CAContext.tilesPerCommit` says, the middle ones first, and not on threads of its own. What was there before stays until all that is seen is drawn.
-- `CAMetalLayer` takes the device where it needs one: `nextDrawable(with: &gpu)`, then `present(_:)`.
+- `CAMetalLayer` takes the device where it needs one: `nextDrawable(with: gpu)`, then `present(_:)`.
 - `CADisplayLink` calls a closure, and belongs to a `CADisplay`, which is told by whoever knows the screen: `display.refresh(at:next:)`.
 - `CAConstraint` may give a layer a length and nothing else, and may refer to a layer that nothing is said about. Apple's ignores both. Places aren't rounded to whole points.
 
@@ -67,7 +67,7 @@ The tests build 65 scenes from one file, compiled once with Apple's Core Animati
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-ca.git", from: "0.3.0")
+.package(url: "https://github.com/414141x0/swift-ca.git", .upToNextMinor(from: "0.4.0"))
 ```
 
 and `.product(name: "CA", package: "swift-ca")` and `"CARendering"` to the target. Needs Swift 6.4.

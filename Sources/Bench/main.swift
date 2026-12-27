@@ -15,15 +15,15 @@ func middle(_ n: Int, _ f: (Int) throws -> Void) rethrows -> Double {
 func say(_ what: String, _ ms: Double) { print(what + String(repeating: " ", count: max(48 - what.count, 1)) + "\((ms * 1000).rounded() / 1000) ms") }
 
 let count = 10_000, size = 1000
-var gpu = try MetalDevice(), renderer = try CARenderer(&gpu)
+let gpu = try MetalDevice(); var renderer = try CARenderer(gpu)
 let target = try gpu.makeTexture(width: size, height: size, format: .bgra8)
 var root = CALayer(), context = CAContext(layer: root), all: [CALayer] = [], now = 0.0, graphics = 0.0
 func draw(_ t: Double) throws {
-    let f = try renderer.frame(atTime: t, width: size, height: size, with: &gpu)
+    let f = try renderer.frame(atTime: t, width: size, height: size)
     let ticket = try gpu.submit(f.before + [GPUPass(target: target, clearColor: .zero, draws: f.draws)])
     try gpu.wait(for: ticket); graphics = gpu.lastDuration * 1000
 }
-func frame(_ t: Double) throws { _ = try renderer.frame(atTime: t, width: size, height: size, with: &gpu) }
+func frame(_ t: Double) throws { _ = try renderer.frame(atTime: t, width: size, height: size) }
 
 say("making \(count) layers", middle(1) { _ in
     root.frame = CGRect(x: 0, y: 0, width: size, height: size)

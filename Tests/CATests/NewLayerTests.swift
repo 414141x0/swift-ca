@@ -8,10 +8,10 @@ import Testing
 @MainActor @Suite(.serialized) struct NewLayerTests {
     static let size = 200
     /// What a renderer makes of a context's layers.
-    private func picture(_ c: CAContext, _ r: inout CARenderer<MetalDevice>, _ gpu: inout MetalDevice, at t: Double) throws -> [UInt8] {
+    private func picture(_ c: CAContext, _ r: inout CARenderer<MetalDevice>, _ gpu: MetalDevice, at t: Double) throws -> [UInt8] {
         let target = try gpu.makeTexture(width: Self.size, height: Self.size, format: .bgra8)
         if let commit = c.commit(atTime: t) { r.apply(commit) }
-        let f = try r.frame(atTime: t, width: Self.size, height: Self.size, with: &gpu)
+        let f = try r.frame(atTime: t, width: Self.size, height: Self.size)
         try gpu.wait(for: gpu.submit(f.before + [GPUPass(target: target, clearColor: .zero, draws: f.draws)]))
         return try gpu.pixels(of: target)
     }
@@ -32,7 +32,7 @@ import Testing
     private final class Whole: CALayer { override func draw(in c: CGContext) { NewLayerTests.paint(c) } }
 
     @Test(arguments: [false, true]) func `tiles look like a picture drawn at once, and only those that are seen are drawn`(_ isUp: Bool) throws {
-        var gpu = try MetalDevice(), r = try CARenderer(&gpu), r2 = try CARenderer(&gpu)
+        let gpu = try MetalDevice(); var r = try CARenderer(gpu), r2 = try CARenderer(gpu)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let root = CALayer(), map = Map(), c = CAContext(layer: root), root2 = CALayer(), whole = Whole(), c2 = CAContext(layer: root2)
@@ -46,14 +46,14 @@ import Testing
         for i in 0..<4 { if let next = c.commit(atTime: 1 + Double(i) / 100) { r.apply(next) } }
         // 200 by 200 pixels at 900, 1210: 4 or 5 tiles by 5.
         #expect(map.tiles.count == 20 && map.scales == [1] && c.nextEnd > 1.2 && c.nextEnd < 1.3)
-        #expect(try far(picture(c, &r, &gpu, at: 2), picture(c2, &r2, &gpu, at: 2)) <= 2)
+        #expect(try far(picture(c, &r, gpu, at: 2), picture(c2, &r2, gpu, at: 2)) <= 2)
         #expect(c.commit(atTime: 3) == nil)
         // A little farther: one more column, and nothing is drawn twice.
         map.position.x -= 60; whole.position.x -= 60
-        #expect(try far(picture(c, &r, &gpu, at: 4.3), picture(c2, &r2, &gpu, at: 4.3)) <= 255)
+        #expect(try far(picture(c, &r, gpu, at: 4.3), picture(c2, &r2, gpu, at: 4.3)) <= 255)
         #expect(map.tiles.count == 25)
-        _ = try picture(c, &r, &gpu, at: 5)
-        #expect(try far(picture(c, &r, &gpu, at: 6), picture(c2, &r2, &gpu, at: 6)) <= 2)
+        _ = try picture(c, &r, gpu, at: 5)
+        #expect(try far(picture(c, &r, gpu, at: 6), picture(c2, &r2, gpu, at: 6)) <= 2)
         // Twice as large, there are twice as many pixels, and at a quarter of the size fewer.
         map.tiles = []; map.scales = []; map.setAffineTransform(CGAffineTransform(scaleX: 1.7, y: 1.7))
         for i in 0..<8 { _ = c.commit(atTime: 7 + Double(i) / 10) }
@@ -72,15 +72,15 @@ import Testing
     }
     @Test func `tiles have nothing between them where they are turned`() throws {
         final class Red: CATiledLayer { override func draw(in c: CGContext) { c.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)); c.fill(c.boundingBoxOfClipPath) }; override class func fadeDuration() -> Double { 0 } }
-        var gpu = try MetalDevice(), r = try CARenderer(&gpu)
+        let gpu = try MetalDevice(); var r = try CARenderer(gpu)
         let root = CALayer(), l = Red(), c = CAContext(layer: root)
         root.frame = CGRect(x: 0, y: 0, width: 200, height: 200); c.tilesPerCommit = 1000
         l.tileSize = CGSize(width: 17, height: 23); l.frame = CGRect(x: -100, y: -100, width: 400, height: 400); l.setAffineTransform(CGAffineTransform(rotationAngle: 0.3).scaledBy(x: 1.03, y: 1.01)); root.addSublayer(l)
-        let p = try picture(c, &r, &gpu, at: 0)
+        let p = try picture(c, &r, gpu, at: 0)
         #expect(stride(from: 0, to: p.count, by: 4).allSatisfy { p[$0] == 0 && p[$0 + 2] == 255 && p[$0 + 3] == 255 })
     }
     @Test func `what a program paints is seen among layers`() throws {
-        var gpu = try MetalDevice(), r = try CARenderer(&gpu)
+        let gpu = try MetalDevice(); var r = try CARenderer(gpu)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let root = CALayer(), l = CAMetalLayer(), k = CALayer(), c = CAContext(layer: root)
@@ -89,18 +89,18 @@ import Testing
         #expect(l.drawableSize == CGSize(width: 200, height: 200))
         var ids: [GPUTexture] = []
         for i in 0..<5 {
-            let d = try l.nextDrawable(with: &gpu)
+            let d = try l.nextDrawable(with: gpu)
             try gpu.wait(for: gpu.submit([GPUPass(target: d.texture, clearColor: SIMD4(Float(i) / 4, 0.5, 0, 1), draws: [])]))
             ids.append(d.texture); l.present(d)
-            let p = try picture(c, &r, &gpu, at: Double(i))
+            let p = try picture(c, &r, gpu, at: Double(i))
             func at(_ x: Int, _ y: Int) -> [UInt8] { let o = (y * Self.size + x) * 4; return Array(p[o..<o + 4]) }
             #expect(at(100, 60)[2] == UInt8((Double(i) / 4 * 255).rounded()) && at(100, 60)[1] == 128 && at(100, 100) == [255, 0, 0, 255] && at(52, 52) == [0, 0, 0, 0])
         }
         #expect(Set(ids).count == 3 && ids[0] == ids[3])
         l.bounds.size.width = 60
-        #expect(try !ids.contains(l.nextDrawable(with: &gpu).texture))
-        l.releaseDrawables(with: &gpu)
-        #expect(try picture(c, &r, &gpu, at: 9)[(60 * Self.size + 100) * 4 + 3] == 0)
+        #expect(try !ids.contains(l.nextDrawable(with: gpu).texture))
+        l.releaseDrawables(with: gpu)
+        #expect(try picture(c, &r, gpu, at: 9)[(60 * Self.size + 100) * 4 + 3] == 0)
     }
     @Test func `links are called as often as they like`() {
         let screen = CADisplay()

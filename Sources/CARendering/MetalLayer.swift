@@ -7,7 +7,7 @@ public import GPU
 
 /// Shows textures that you paint.
 ///
-///     let drawable = try layer.nextDrawable(with: &gpu)
+///     let drawable = try layer.nextDrawable(with: gpu)
 ///     try gpu.submit([GPUPass(target: drawable.texture, clearColor: .zero, draws: scene)])
 ///     layer.present(drawable)                               // seen with the next commit
 ///
@@ -23,7 +23,7 @@ open class CAMetalLayer: CALayer {
     private struct Drawable { var texture: GPUTexture, width: Int, height: Int, format: GPUPixelFormat, last: Int }
 
     /// Something to paint on: the texture that was seen the longest time ago.
-    public final func nextDrawable<Device: GPUDevice>(with device: inout Device) throws(GPUError) -> CAMetalDrawable {
+    public final func nextDrawable(with device: some GPUDevice) throws(GPUError) -> CAMetalDrawable {
         turn += 1
         let w = Int(drawableSize.width.rounded(.up)), h = Int(drawableSize.height.rounded(.up)), n = min(max(maximumDrawableCount, 2), 3)
         guard w > 0, h > 0, w <= 16384, h <= 16384 else { throw .badHandle }
@@ -41,9 +41,9 @@ open class CAMetalLayer: CALayer {
         return CAMetalDrawable(texture: all[i].texture, size: SIMD2(Double(w), Double(h)))
     }
     /// Shows it from the next commit on. The GPU does what it is told in order, so it doesn't matter whether it is done with it.
-    public final func present(_ d: CAMetalDrawable) { setSurface(d.texture.id, size: d.size) }
+    public final func present(_ d: CAMetalDrawable) { setSurface((d.texture.id, d.texture.address), size: d.size) }
     /// Gives all textures back.
-    public final func releaseDrawables<Device: GPUDevice>(with device: inout Device) {
+    public final func releaseDrawables(with device: some GPUDevice) {
         setSurface(nil, size: .zero)
         for d in all { device.release(d.texture) }
         for o in old { device.release(o.texture) }

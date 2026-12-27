@@ -18,8 +18,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
-        .package(url: "https://github.com/414141x0/swift-font.git", from: "0.4.0"),
-        .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.3.0"),
+        .package(url: "https://github.com/414141x0/swift-font.git", .upToNextMinor(from: "0.5.0")),
+        .package(url: "https://github.com/414141x0/swift-gpu.git", .upToNextMinor(from: "0.5.0")),
     ],
     targets: [
         .target(name: "Timing", swiftSettings: safe),

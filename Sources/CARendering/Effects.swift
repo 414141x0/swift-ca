@@ -28,26 +28,26 @@ extension Painter {
     }
 
     /// Paints something on a texture of its own.
-    mutating func apart(_ area: PixelRect, _ device: inout Device, _ body: (inout Self, inout Device) throws(GPUError) -> Void) throws(GPUError) -> Picture {
-        let t = try store.canvas(area.width, area.height, &device)
+    mutating func apart(_ area: PixelRect, _ body: (inout Self) throws(GPUError) -> Void) throws(GPUError) -> Picture {
+        let t = try store.canvas(area.width, area.height)
         open.append(Paint.Pass(target: t, area: area))
-        try body(&self, &device)
+        try body(&self)
         paint.passes.append(open.removeLast())
         return Picture(texture: t, area: area, size: SIMD2(Double(area.width), Double(area.height)))
     }
 
     /// What has been painted until now, in a part of it.
-    mutating func behind(_ area: PixelRect, _ device: inout Device) throws(GPUError) -> Picture {
+    mutating func behind(_ area: PixelRect) throws(GPUError) -> Picture {
         let k = open.count - 1
         if k == 0 && !isApart {
             // Nobody knows what the last target is, or whether it can be read.
             isApart = true
-            open[0].target = try store.canvas(open[0].area.width, open[0].area.height, &device)
+            open[0].target = try store.canvas(open[0].area.width, open[0].area.height)
         }
         let from = open[k]
         paint.passes.append(from)
         open[k].draws = []; open[k].isContinued = true
-        return try apart(area, &device) { p, _ in
+        return try apart(area) { p in
             let a = from.area
             p.put(Picture(texture: from.target, area: a, size: SIMD2(Double(a.width), Double(a.height))), SIMD4(repeating: 1), clip: -1)
         }
@@ -55,28 +55,28 @@ extension Painter {
 
     /// One filter after the other. Several that only change colours are one.
     /// - Returns: The last change of colours isn't in the picture yet.
-    mutating func filtered(_ p: Picture, _ filters: [CAFilter], _ scale: Double, _ device: inout Device) throws(GPUError) -> (picture: Picture, matrix: CAColorMatrix?) {
+    mutating func filtered(_ p: Picture, _ filters: [CAFilter], _ scale: Double) throws(GPUError) -> (picture: Picture, matrix: CAColorMatrix?) {
         var p = p, matrix: CAColorMatrix?
         for f in filters {
             if let m = f.matrix { matrix = matrix.map { $0.concatenating(m) } ?? m; continue }
             if f.value * scale < 0.1 { continue }
             if let m = matrix {
                 let q = p
-                p = try apart(p.area, &device) { s, _ in s.put(q, SIMD4(repeating: 1), clip: -1, matrix: m) }
+                p = try apart(p.area) { s in s.put(q, SIMD4(repeating: 1), clip: -1, matrix: m) }
                 matrix = nil
             }
-            p = try blurred(p, f.value * scale, &device)
+            p = try blurred(p, f.value * scale)
         }
         return (p, matrix)
     }
     /// A soft picture needs fewer pixels, and then a few looks around are enough however soft it is.
-    private mutating func blurred(_ p: Picture, _ sigma: Double, _ device: inout Device) throws(GPUError) -> Picture {
+    private mutating func blurred(_ p: Picture, _ sigma: Double) throws(GPUError) -> Picture {
         var now = p, spread = sigma * sigma, w = p.area.width, h = p.area.height
         func whole(_ w: Int, _ h: Int) -> SIMD4<Double> { SIMD4(0, 0, Double(w), Double(h)) }
         while spread > 16 && w > 1 && h > 1 {
             w = (w + 1) / 2; h = (h + 1) / 2
             let q = now
-            var next = try apart(PixelRect(x: 0, y: 0, width: w, height: h), &device) { s, _ in
+            var next = try apart(PixelRect(x: 0, y: 0, width: w, height: h)) { s in
                 s.add(.group, .identity, whole(w, h), color: SIMD4(repeating: 1), other: whole(w * 2, h * 2), clip: -1, .init(image: q.texture))
             }
             next.area = p.area; next.size = now.size / 2; now = next
@@ -85,7 +85,7 @@ extension Painter {
         }
         for d in [SIMD2(1.0, 0), SIMD2(0, 1.0)] {
             let q = now
-            now.texture = try apart(PixelRect(x: 0, y: 0, width: w, height: h), &device) { s, _ in
+            now.texture = try apart(PixelRect(x: 0, y: 0, width: w, height: h)) { s in
                 s.add(.blur, .identity, whole(w, h), color: SIMD4(repeating: 1), other: whole(w, h), more: SIMD3(spread.squareRoot(), d.x, d.y), clip: -1, .init(image: q.texture))
             }.texture
         }
