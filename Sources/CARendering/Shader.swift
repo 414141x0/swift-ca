@@ -93,6 +93,20 @@ enum Shader {
     // How much of a pixel is inside. A step to the next pixel leads `dx` and `dy` far on the plane.
     static float inside(Edge e, float2 dx, float2 dy) { return saturate(0.5 - e.d / max(length(float2(dot(e.n, dx), dot(e.n, dy))), 1e-6)); }
 
+    // The same for a rectangle some of whose edges aren't soft: left, right, least and greatest y, from 32 on. A pixel is on one side of them.
+    static float covered(float2 at, float4 rect, float r, int corners, float2 dx, float2 dy) {
+        int hard = corners >> 5;
+        if (hard) {
+            float2 low = rect.xy, high = low + rect.zw;
+            // A little more, so that no pixel is on neither side where numbers are rounded.
+            float2 more = float2(length(float2(dx.x, dy.x)), length(float2(dx.y, dy.y))) * 0.004;
+            if (((hard & 1) && at.x < low.x - more.x) || ((hard & 2) && at.x >= high.x + more.x) || ((hard & 4) && at.y < low.y - more.y) || ((hard & 8) && at.y >= high.y + more.y)) { return 0; }
+            low -= float2((hard & 1) ? 1e3 : 0, (hard & 4) ? 1e3 : 0); high += float2((hard & 2) ? 1e3 : 0, (hard & 8) ? 1e3 : 0);
+            rect = float4(low, high - low);
+        }
+        return inside(edge(at, rect, r, corners), dx, dy);
+    }
+
     static float2 steps(float2 x) {
         float2 s = sign(x), a = abs(x);
         x = 1 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
@@ -165,7 +179,7 @@ enum Shader {
         float2 dx = dfdx(c.at), dy = dfdy(c.at), fx = dfdx(c.from), fy = dfdy(c.from), screen = c.position.xy + a.origin;
         float4 out = i.color;
         switch (kind) {
-        case box: out *= inside(edge(c.at, i.rect, radius, corners), dx, dy); break;
+        case box: out *= covered(c.at, i.rect, radius, corners, dx, dy); break;
         case border: {
             Edge e = edge(c.at, i.rect, radius, corners), in = { -(e.d + i.more.x), e.n };
             out *= inside(e, dx, dy) * inside(in, dx, dy);
@@ -181,8 +195,7 @@ enum Shader {
                 float2 p = at + fx * ((x + 0.5) / n - 0.5) + fy * ((y + 0.5) / n - 0.5);
                 sum += int(i.more.x) & (far > 1 ? 2 : 1) ? image.sample(sharp, p) : image.sample(smooth, p);
             } }
-            Edge e = edge(c.at, i.rect, 0, 0);
-            out *= sum / (n * n) * inside(e, dx, dy);
+            out *= sum / (n * n) * covered(c.at, i.rect, 0, corners, dx, dy);
             break;
         }
         case shape: case placed: out *= atlas.sample(smooth, c.from).r; break;

@@ -14,6 +14,8 @@ final class Node {
     }
     var values = LayerValues(), clock = Clock(), tracks: [Track] = []
     var children: [CALayer] = [], mask: CALayer?, parent: Node?
+    /// A layer behind those in it that nobody else knows of, for what is drawn in tiles.
+    var backing: CALayer?, isTiled = false
     var marks: Marks = [.values, .tree]
     /// Its place in the lists of a context, and which one.
     var slot = -1, context = 0, rare: Rare?
@@ -23,7 +25,7 @@ final class Node {
     weak var layer: CALayer?
     #endif
 
-    /// Where it is in the layer it is in, or -1 for its mask, as of the last commit. Which of those in it have something new, by that number.
+    /// Where it is in the layer it is in, or -1 for its mask and -2 for its backing, as of the last commit. Which of those in it have something new, by that number.
     var index = 0, news: [Int] = []
     /// Whether something has changed besides its place.
     var isOther = true
@@ -43,9 +45,10 @@ final class Node {
         if marks.contains(.tree) {
             for c in children { f(c) }
             if let mask { f(mask) }
+            if let backing { f(backing) }
         } else {
             var i = 0
-            while i < news.count { if news[i] < 0 { if let mask { f(mask) } } else if news[i] < children.count { f(children[news[i]]) }; i += 1 }
+            while i < news.count { if news[i] == -1 { if let mask { f(mask) } } else if news[i] == -2 { if let backing { f(backing) } } else if news[i] < children.count { f(children[news[i]]) }; i += 1 }
         }
     }
     /// From its own coordinates to those of the outermost layer's parent.
@@ -74,14 +77,10 @@ open class CALayer: CAMediaTiming {
         node.layer = self
         #endif
     }
-    #if hasFeature(Embedded)
-    deinit { sever() }
-    #else
     isolated deinit { sever() }
-    #endif
     private final func sever() {
         for c in node.children { c.node.parent = nil }
-        node.mask?.node.parent = nil
+        node.mask?.node.parent = nil; node.backing?.node.parent = nil
     }
 
     // MARK: Values
@@ -132,6 +131,10 @@ open class CALayer: CAMediaTiming {
     public final var sublayerTransform: CATransform3D { get { node.values.sublayerTransform } set { change(.sublayerTransform) { $0.sublayerTransform = newValue } } }
     public final func affineTransform() -> CGAffineTransform { transform.affineTransform }
     public final func setAffineTransform(_ m: CGAffineTransform) { transform = CATransform3D(m) }
+    /// Whether y points the other way in it: up, with 0 at the bottom, unless it is in another such layer. Pictures stay upright.
+    public final var isGeometryFlipped: Bool { get { node.values.isFlipped } set { node.values.isFlipped = newValue; node.mark(.values) } }
+    /// Whether y points up in it, because of the layer itself and all around it.
+    public final func contentsAreFlipped() -> Bool { var isUp = false, n: Node? = node; while let m = n { isUp = isUp != m.values.isFlipped; n = m.parent }; return isUp }
     /// The rectangle around it, in the layer that it is in.
     public final var frame: CGRect {
         get {
@@ -156,6 +159,8 @@ open class CALayer: CAMediaTiming {
     public final var isDoubleSided: Bool { get { node.values.isDoubleSided } set { change(.doubleSided) { $0.isDoubleSided = newValue } } }
     /// Whether what is in it ends at its edge.
     public final var masksToBounds: Bool { get { node.values.clips } set { change(.masksToBounds) { $0.clips = newValue } } }
+    /// Which edges are soft where they fall between two pixels. Two layers that lie side by side have none between them.
+    public final var edgeAntialiasingMask: CAEdgeAntialiasingMask { get { node.values.softEdges } set { node.values.softEdges = newValue; node.mark(.values) } }
     public final var backgroundColor: CGColor? { get { node.values.background.w == 0 ? nil : .of(node.values.background) } set { change(.backgroundColor) { $0.background = newValue?.parts ?? .zero } } }
     public final var borderColor: CGColor? { get { .of(node.values.border) } set { change(.borderColor) { $0.border = newValue?.parts ?? .zero } } }
     public final var borderWidth: CGFloat { get { node.values.borderWidth } set { change(.borderWidth) { $0.borderWidth = max(newValue, 0) } } }
@@ -183,6 +188,9 @@ open class CALayer: CAMediaTiming {
     public final var contentsGravity: CALayerContentsGravity { get { node.values.gravity } set { node.values.gravity = newValue; node.mark(.values) } }
     public final var minificationFilter: CALayerContentsFilter { get { node.values.isSharpSmaller ? .nearest : .linear } set { node.values.isSharpSmaller = newValue == .nearest; node.mark(.values) } }
     public final var magnificationFilter: CALayerContentsFilter { get { node.values.isSharp ? .nearest : .linear } set { node.values.isSharp = newValue == .nearest; node.mark(.values) } }
+
+    /// Shows a texture of the program's own.
+    package final func setSurface(_ texture: UInt32?, size: SIMD2<Double>) { node.values.kind = texture.map { .surface(texture: $0, size: size) } ?? .plain; node.mark(.values) }
 
     /// What a key path such as `transform.rotation.z` leads to, or `nil` if it leads nowhere.
     public final func value(forKeyPath keyPath: String) -> CAValue? { Target(keyPath)?.value(in: node.values) }
@@ -343,15 +351,19 @@ open class CALayer: CAMediaTiming {
 
     // MARK: Layout and drawing
 
-    public final func setNeedsLayout() { node.mark(.layout) }
+    public final func setNeedsLayout() { node.rare?.layoutManager?.invalidateLayout(of: self); node.mark(.layout) }
     public final func needsLayout() -> Bool { node.marks.contains(.layout) }
     public final func layoutIfNeeded() {
         if node.marks.contains(.layout) { node.marks.remove(.layout); node.marks.insert(.below); layoutSublayers() }
         node.eachNew { $0.layoutIfNeeded() }
     }
     /// Gives the layers in it their places. Called before it is shown, when its size or its layers have changed.
-    open func layoutSublayers() { delegate?.layoutSublayers(of: self) }
+    open func layoutSublayers() { delegate?.layoutSublayers(of: self); layoutManager?.layoutSublayers(of: self) }
     public final func setNeedsDisplay() { node.mark(.display) }
+    /// The same for a part of it. Most layers are drawn as a whole.
+    open func setNeedsDisplay(_ r: CGRect) { setNeedsDisplay() }
+    /// Draws what is seen of it, if it isn't drawn as a whole. Returns whether nothing is left to do.
+    func prepare(in root: CALayer, _ time: Double, _ rest: inout Int) -> Bool { true }
     public final func needsDisplay() -> Bool { node.marks.contains(.display) }
     public final func displayIfNeeded() {
         if node.marks.contains(.display) { node.marks.remove(.display); node.marks.insert(.below); display() }
@@ -360,15 +372,20 @@ open class CALayer: CAMediaTiming {
     /// Gets a new picture: what ``draw(in:)`` draws, with as many pixels as ``contentsScale`` says.
     open func display() {
         if let d = delegate, d.display(self) { return }
-        let b = bounds, k = contentsScale, w = Int((b.width * k).rounded(.up)), h = Int((b.height * k).rounded(.up))
+        if let image = picture(of: bounds, scale: contentsScale) { node.values.contents = image; node.mark(.values) }
+    }
+    /// What ``draw(in:)`` draws in a rectangle.
+    final func picture(of r: CGRect, scale k: CGFloat) -> CGImage? {
+        let w = Int((r.width * k).rounded(.up)), h = Int((r.height * k).rounded(.up))
         guard w > 0, h > 0, w <= 16384, h <= 16384, let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: k, y: -k); c.translateBy(x: -b.minX, y: -b.minY)
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        if contentsAreFlipped() { c.scaleBy(x: k, y: k) } else { c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: k, y: -k) }
+        c.translateBy(x: -r.minX, y: -r.minY)
         draw(in: c)
-        node.values.contents = c.makeImage(); node.mark(.values)
+        return c.makeImage()
     }
     /// Draws its picture. Say ``setNeedsDisplay()`` when there is another one.
     open func draw(in context: CGContext) { delegate?.draw(self, in: context) }
     /// The size it would like to have, which is the one it has unless a layer knows better.
-    open func preferredFrameSize() -> CGSize { bounds.size }
+    open func preferredFrameSize() -> CGSize { layoutManager?.preferredSize(of: self) ?? bounds.size }
 }

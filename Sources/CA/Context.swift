@@ -1,6 +1,9 @@
 // CA/Context.swift
 // From layers that are changed to a picture of them that isn't.
 
+// Embedded Swift only knows the main actor if somebody asks for it.
+import _Concurrency
+
 /// A layer, as it was when it was shown last. Nobody changes it: there is a new one instead, and whoever still paints the old one can go on.
 nonisolated package final class LayerRecord: Sendable {
     package let values: LayerValues, tracks: [Track], clock: Clock
@@ -50,6 +53,10 @@ public final class CAContext {
 
     /// When the next animation ends. Commit again then, so that whoever waits for it is told.
     public private(set) var nextEnd = Double.infinity
+    /// How many tiles of a ``CATiledLayer`` are drawn at once. If that isn't enough, ``nextEnd`` is now.
+    public var tilesPerCommit = 8
+    /// Layers that are drawn in tiles, and whether some of these are missing.
+    private var tiled: [Int] = [], rest = 0, isIncomplete = false
 
     /// Lays out and draws what needs it, and collects what is new.
     /// - Parameter time: Now, in seconds. Animations without a time to begin begin then.
@@ -59,12 +66,18 @@ public final class CAContext {
         // Laying out one layer can be a reason to lay out another. Whoever never stops is stopped here.
         for _ in 0..<16 { layer.layoutIfNeeded(); if !needsLayout(layer.node) { break } }
         layer.displayIfNeeded()
+        rest = tilesPerCommit; isIncomplete = false
+        tiled.removeAll { i in
+            guard let l = layers[i], l.node.isTiled else { return true }
+            if !l.prepare(in: layer, time, &rest) { isIncomplete = true }
+            return false
+        }
         if layer.node.slot >= 0 && layer.node.context == number && layer.node.marks.isEmpty { return nil }
         var c = CACommit(time: time), hasMoved = layer.node.context != number
         version += 1
         collect(layer, time, &c, &hasMoved)
         if hasMoved { entries = list(); c.entries = entries }
-        nextEnd = .infinity
+        nextEnd = isIncomplete ? time : .infinity
         for i in animated { if let l = layers[i] { for t in l.node.tracks { nextEnd = min(nextEnd, l.convertTime(t.end, to: nil)) } } }
         return c
     }
@@ -92,6 +105,7 @@ public final class CAContext {
             if n.slot == layers.count { layers.append(l); records.append(LayerRecord(values: n.values, tracks: [], clock: n.clock, version: 0, look: 0, id: n.slot)) } else { layers[n.slot] = l }
             n.context = number
             hasMoved = true
+            if n.isTiled { tiled.append(n.slot); if !l.prepare(in: layer, time, &rest) { isIncomplete = true } }
         }
         if n.marks.contains(.tree) { hasMoved = true }
         if n.marks.contains(.values) || isNew {
@@ -154,6 +168,7 @@ public final class CAContext {
             isThere[l.node.slot] = true
             all.append(CAScene.Entry(slot: Int32(l.node.slot), end: 0, role: role))
             if let m = l.node.mask { m.node.index = -1; add(m, .mask) }
+            if let b = l.node.backing { b.node.index = -2; add(b, .backing) }
             for (k, c) in l.node.children.enumerated() { c.node.index = k }
             for c in Self.sorted(l.node.children) { add(c, .sublayer) }
             all[i].end = Int32(all.count)
@@ -171,7 +186,7 @@ public final class CAContext {
 /// Layers as they are seen, at any time. It belongs to whoever draws them.
 nonisolated public struct CAScene: Sendable {
     package struct Entry: Sendable {
-        package enum Role: UInt8, Sendable { case sublayer, mask }
+        package enum Role: UInt8, Sendable { case sublayer, mask, backing }
         package var slot: Int32
         /// The number of the first entry that isn't in this layer.
         package var end: Int32

@@ -126,6 +126,22 @@ public let scenes: [Scene] = [
         l.instanceColor = rgb(1, 1, 1); l.instanceRedOffset = -0.1; l.instanceAlphaOffset = -0.08
         r.addSublayer(l); _ = box(90, 20, 20, 40, rgb(1, 0.8, 0.6), in: l)
     },
+    Scene("upside down") { r in
+        let l = box(20, 30, 140, 120, yellow, in: r); l.isGeometryFlipped = true; l.cornerRadius = 30; l.maskedCorners = [.layerMinXMinYCorner]; l.setAffineTransform(CGAffineTransform(rotationAngle: 0.2))
+        _ = box(10, 10, 40, 20, red, in: l)
+        let m = box(60, 20, 50, 60, blue, in: l); m.contents = image(40, 40); m.contentsGravity = .top; m.shadowOpacity = 0.5; m.shadowOffset = CGSize(width: 4, height: 8)
+        let s = star(in: l); s.setAffineTransform(CGAffineTransform(scaleX: 0.3, y: 0.3)); s.fillColor = green
+    },
+    Scene("upside down around an anchor") { r in
+        let l = box(40, 40, 100, 80, yellow, in: r); l.isGeometryFlipped = true; l.anchorPoint = CGPoint(x: 0, y: 0.2); l.bounds = CGRect(x: 10, y: 20, width: 100, height: 80); l.setAffineTransform(CGAffineTransform(rotationAngle: 0.3))
+        _ = box(20, 30, 40, 20, red, in: l)
+        let g = CAGradientLayer(); g.frame = CGRect(x: 70, y: 30, width: 30, height: 60); g.colors = [red, blue]; l.addSublayer(g)
+    },
+    Scene("upside down twice, with pictures") { r in
+        let l = box(10, 10, 180, 180, yellow, in: r); l.isGeometryFlipped = true; l.contents = image(320, 320); l.contentsRect = CGRect(x: 0, y: 0.25, width: 0.5, height: 0.5)
+        let m = box(20, 20, 100, 100, nil, in: l); m.isGeometryFlipped = true; m.contents = image(320, 320); m.isDoubleSided = false; _ = box(5, 5, 20, 10, blue, in: m)
+        let n = box(130, 20, 40, 100, nil, in: l); n.contents = image(320, 320); n.contentsCenter = CGRect(x: 0.25, y: 0.25, width: 0.25, height: 0.5); n.isDoubleSided = false; n.contentsScale = 16
+    },
     Scene("position", at: 10.3) { r in animated(r, basic("position.x", 40, 160)) },
     Scene("ease in and out", at: 10.3) { r in animated(r, basic("position.x", 40, 160, .easeInEaseOut)) },
     Scene("ease by default", at: 10.2) { r in animated(r, basic("position.y", 40, 160, .default)) },

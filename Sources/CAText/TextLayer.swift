@@ -4,6 +4,7 @@
 public import CA
 public import CG
 internal import FontCore
+import _Concurrency
 internal import FontDrawing
 internal import FontLayout
 public import FontText

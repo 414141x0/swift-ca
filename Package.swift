@@ -17,9 +17,9 @@ let package = Package(
         .library(name: "CAText", targets: ["CAText"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.3.0"),
-        .package(url: "https://github.com/414141x0/swift-font.git", from: "0.3.0"),
-        .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.2.1"),
+        .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
+        .package(url: "https://github.com/414141x0/swift-font.git", from: "0.4.0"),
+        .package(url: "https://github.com/414141x0/swift-gpu.git", from: "0.3.0"),
     ],
     targets: [
         .target(name: "Timing", swiftSettings: safe),

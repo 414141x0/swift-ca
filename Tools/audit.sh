@@ -7,18 +7,20 @@ swiftc=${1:-swiftc}
 out=$(mktemp -d)
 trap "rm -rf '$out'" EXIT
 export SDKROOT=${SDKROOT:-$(xcrun --show-sdk-path)}
-flags=(-O -wmo -parse-as-library -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -strict-memory-safety -warnings-as-errors -I $out)
+# The main actor, which layers belong to, is made once and kept.
+actor=$(${0:A:h}/main-actor.sh $swiftc $root/.build/embedded)
+flags=(-O -wmo -parse-as-library -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -strict-memory-safety -warnings-as-errors -I $out ${actor:+-I} $actor)
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages(N) $root/.build/checkouts)
 failed=0
-for m in SIMDKit Raster CG GPU Timing CA CARendering ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontLayout FontDrawing FontText CAText; do
+for m in SIMDKit Raster CG GPU Timing CA CARendering PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontLayout FontDrawing FontText CAText; do
     own=($root/Sources/$m(N))
     sources=($own $^packages/*/Sources/$m(N))
-    # Embedded Swift has no main actor. Its programs have one thread, or keep layers on one themselves: that is what language mode 5 leaves to them.
-    [[ $m == CA || $m == CAText ]] && version=5 || version=6
+    # As in Package.swift: layers belong to the main actor.
+    mode=(); [[ $m == CA || $m == CAText ]] && mode=(-default-isolation MainActor)
     package=$([[ -n $own ]] && print swift_ca || print others)
-    [[ $m == SIMDKit || $m == Raster || $m == CG || $m == *Codecs ]] && package=swift_cg
-    if $swiftc $flags -swift-version $version -package-name $package -module-name $m -emit-module -emit-module-path $out/$m.swiftmodule \
+    [[ $m == SIMDKit || $m == Raster || $m == CG || $m == *Codecs || $m == PackedBits ]] && package=swift_cg
+    if $swiftc $flags $mode -swift-version 6 -package-name $package -module-name $m -emit-module -emit-module-path $out/$m.swiftmodule \
         -emit-object -o $out/$m.o $sources[1]/**/*.swift 2> $out/log; then
         print "$m: ok ($(stat -f %z $out/$m.o) bytes)"
     else
@@ -31,7 +33,9 @@ for m in SIMDKit Raster CG GPU Timing CA CARendering ByteCodecs ImageCodecs Font
 done
 # A program of it, which needs nothing but the system.
 tables=(${swiftc:h:h}/lib/swift/embedded/arm64-apple-macos*/libswiftUnicodeDataTables.a(N))
-if $swiftc $flags -swift-version 5 -package-name swift_ca -module-name Example $root/Tests/Embedded/Main.swift $out/{SIMDKit,Raster,CG,Timing,CA}.o $tables[1] -o $out/example 2> $out/log; then
+libraries=(${swiftc:A:h:h}/lib/swift/embedded/arm64-apple-macos/libswift{_Concurrency,_ConcurrencyDefaultExecutor}.a)
+extra=(-Xlinker -dead_strip $libraries)
+if $swiftc $flags -swift-version 6 -package-name swift_ca -module-name Example $root/Tests/Embedded/Main.swift $out/{SIMDKit,Raster,CG,Timing,CA}.o $tables[1] $extra -o $out/example 2> $out/log; then
     $out/example; print "Example: $(stat -f %z $out/example) bytes"
 else
     print "Example: FAILED"; head -20 $out/log; failed=1

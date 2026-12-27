@@ -164,6 +164,13 @@ nonisolated public struct CACornerMask: OptionSet, Hashable, Sendable {
     public static let layerMinXMaxYCorner = Self(rawValue: 4), layerMaxXMaxYCorner = Self(rawValue: 8)
     static let all = Self(rawValue: 15)
 }
+/// Edges of a layer. The bottom is where y is least, as in Core Animation.
+nonisolated public struct CAEdgeAntialiasingMask: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let layerLeftEdge = Self(rawValue: 1), layerRightEdge = Self(rawValue: 2), layerBottomEdge = Self(rawValue: 4), layerTopEdge = Self(rawValue: 8)
+    static let all = Self(rawValue: 15)
+}
 /// Where in a layer its picture goes.
 nonisolated public struct CALayerContentsGravity: RawRepresentable, Hashable, Sendable {
     public let rawValue: String
@@ -184,7 +191,7 @@ nonisolated package struct LayerValues: Sendable {
     package var transform = CATransform3D.identity, sublayerTransform = CATransform3D.identity
     package var opacity = 1.0, isHidden = false, isDoubleSided = true, groupsOpacity = true
     package var background = SIMD4<Double>.zero, border = SIMD4<Double>(0, 0, 0, 1), borderWidth = 0.0
-    package var radius = 0.0, corners = CACornerMask.all, isContinuous = false, clips = false
+    package var radius = 0.0, corners = CACornerMask.all, isContinuous = false, clips = false, isFlipped = false, softEdges = CAEdgeAntialiasingMask.all
     package var shadow = SIMD4<Double>(0, 0, 0, 1), shadowOpacity = 0.0, shadowOffset = SIMD2(0.0, -3.0), shadowRadius = 3.0, shadowPath: CAPath?
     package var contents: CGImage?, contentsRect = SIMD4<Double>(0, 0, 1, 1), contentsCenter = SIMD4<Double>(0, 0, 1, 1), contentsScale = 1.0
     package var gravity = CALayerContentsGravity.resize, isSharp = false, isSharpSmaller = false
@@ -195,6 +202,8 @@ nonisolated package struct LayerValues: Sendable {
         /// Its layers are in space, and not flat on it.
         case space
         case shape(ShapeValues), gradient(GradientValues), copies(CopyValues), emitter(EmitterValues)
+        /// A texture that the program paints itself, by its number.
+        case surface(texture: UInt32, size: SIMD2<Double>)
     }
     package struct ShapeValues: Sendable {
         package var path: CAPath?, fill = SIMD4<Double>(0, 0, 0, 1), isEvenOdd = false, stroke = SIMD4<Double>.zero
@@ -216,6 +225,12 @@ nonisolated package struct LayerValues: Sendable {
     package var pivot: SIMD2<Double> { bounds.lowHalf + bounds.highHalf * anchor }
     /// From its own coordinates to those of the layer it is in.
     package var placed: CATransform3D {
+        if isFlipped { return over.concatenating(unflipped) }
+        return unflipped
+    }
+    /// The same place with top and bottom exchanged.
+    package var over: CATransform3D { .init(rows: SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 2 * bounds.y + bounds.w, 0, 1)) }
+    private var unflipped: CATransform3D {
         let a = pivot
         let t = transform
         if t.isIdentity && anchorZ == 0 { return .translation(x: position.x - a.x, y: position.y - a.y, z: z) }

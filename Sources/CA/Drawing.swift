@@ -9,10 +9,10 @@ extension CALayer {
     /// Draws the layer and all in it as they are now, without animations, with its bounds where they say in the context, whose y has to point down.
     ///
     /// Everything stays flat: perspective, filters and particles aren't drawn.
-    public final func render(in c: CGContext) { render(c, SIMD4(repeating: 1)) }
+    public final func render(in c: CGContext) { render(c, SIMD4(repeating: 1), contentsAreFlipped()) }
 
     /// - Parameter tint: All colours are multiplied by it. Of pictures, only the opacity is.
-    private final func render(_ c: CGContext, _ tint: SIMD4<Double>) {
+    private final func render(_ c: CGContext, _ tint: SIMD4<Double>, _ isUp: Bool) {
         let v = node.values
         var tint = tint
         func shown(_ color: SIMD4<Double>) -> CGColor { .of(color * tint) }
@@ -45,16 +45,21 @@ extension CALayer {
         if v.background.w > 0 { c.setFillColor(shown(v.background)); c.addPath(shape); c.fillPath() }
         c.saveGState()
         if v.clips { c.addPath(shape); c.clip() }
-        if let image = v.contents, let r = v.place(of: image) {
-            c.saveGState()
-            c.clip(to: r)
-            // Pictures stand on their feet where y points up.
-            let part = v.contentsRect, w = r.width / part.z, h = r.height / part.w
-            c.translateBy(x: r.minX - part.x * w, y: r.minY - part.y * h + h); c.scaleBy(x: 1, y: -1)
-            c.interpolationQuality = v.isSharp ? .none : .default
-            c.setAlpha(tint.w)
-            c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            c.restoreGState()
+        if let image = v.contents {
+            let pixels = SIMD2(Double(image.width), Double(image.height))
+            for (to, from, soft) in v.parts(of: pixels) {
+                c.saveGState()
+                if soft != .all { c.setShouldAntialias(false) }
+                if isUp { c.concatenate(v.over.affineTransform) }
+                c.clip(to: CGRect(to))
+                // Pictures stand on their feet where y points up.
+                let k = to.highHalf / from.highHalf, at = to.lowHalf - from.lowHalf * k, size = pixels * k
+                c.translateBy(x: at.x, y: at.y + size.y); c.scaleBy(x: 1, y: -1)
+                c.interpolationQuality = v.isSharp ? .none : .default
+                c.setAlpha(tint.w)
+                c.draw(image, in: CGRect(x: 0, y: 0, width: size.x, height: size.y))
+                c.restoreGState()
+            }
         }
         switch v.kind {
         case .gradient(let g) where !g.colors.isEmpty:
@@ -83,6 +88,7 @@ extension CALayer {
             }
         default: break
         }
+        if let b = node.backing { c.saveGState(); c.concatenate(b.node.values.placed.affineTransform); b.render(c, tint, isUp); c.restoreGState() }
         let all = CAContext.sorted(node.children), inner = v.inner
         var copy = CATransform3D.identity, shade = SIMD4<Double>(repeating: 1)
         if case .copies(let k) = v.kind { shade = k.color }
@@ -92,7 +98,7 @@ extension CALayer {
                 if let inner { c.concatenate(inner.affineTransform) }
                 if !copy.isIdentity { let a = v.pivot; c.translateBy(x: a.x, y: a.y); c.concatenate(copy.affineTransform); c.translateBy(x: -a.x, y: -a.y) }
                 c.concatenate(l.node.values.placed.affineTransform)
-                l.render(c, tint * pointwiseMin(pointwiseMax(shade, .zero), SIMD4(repeating: 1)))
+                l.render(c, tint * pointwiseMin(pointwiseMax(shade, .zero), SIMD4(repeating: 1)), isUp != l.node.values.isFlipped)
                 c.restoreGState()
             }
             if case .copies(let k) = v.kind { copy = k.transform.concatenating(copy); shade += k.step }
@@ -192,11 +198,24 @@ nonisolated extension LayerValues {
         default: return (own, SIMD2(0.5, 0.5))
         }
     }
-    func place(of image: CGImage) -> CGRect? {
-        let own = SIMD2(Double(image.width), Double(image.height)) * contentsRect.highHalf / contentsScale
-        if own.min() <= 0 { return nil }
+    /// Where in the layer each part of a picture goes, and which pixels of it that is. There are nine if only the middle is stretched.
+    package func parts(of pixels: SIMD2<Double>) -> [(to: SIMD4<Double>, from: SIMD4<Double>, soft: CAEdgeAntialiasingMask)] {
+        let from = SIMD4(lowHalf: contentsRect.lowHalf * pixels, highHalf: contentsRect.highHalf * pixels), own = from.highHalf / contentsScale, c = contentsCenter
+        if own.min() <= 0 { return [] }
         let (size, side) = fitted(own), at = bounds.lowHalf + (bounds.highHalf - size) * side
-        return CGRect(SIMD4(lowHalf: at, highHalf: size))
+        if c == SIMD4(0, 0, 1, 1) { return [(SIMD4(lowHalf: at, highHalf: size), from, softEdges)] }
+        let low = c.lowHalf * own, high = (1 - c.lowHalf - c.highHalf) * own, k = pointwiseMin(size / pointwiseMax(low + high, SIMD2(repeating: 1e-9)), SIMD2(1, 1))
+        let to = [SIMD2.zero, low * k, size - high * k, size], cut = [SIMD2.zero, c.lowHalf * from.highHalf, (c.lowHalf + c.highHalf) * from.highHalf, from.highHalf]
+        var all: [(to: SIMD4<Double>, from: SIMD4<Double>, soft: CAEdgeAntialiasingMask)] = []
+        for y in 0..<3 {
+            for x in 0..<3 {
+                let a = SIMD2(to[x].x, to[y].y), z = SIMD2(to[x + 1].x, to[y + 1].y), f = SIMD2(cut[x].x, cut[y].y), g = SIMD2(cut[x + 1].x, cut[y + 1].y)
+                // They are one picture: there is nothing between them.
+                let ends: CAEdgeAntialiasingMask = [x == 0 ? .layerLeftEdge : [], x == 2 ? .layerRightEdge : [], y == 0 ? .layerBottomEdge : [], y == 2 ? .layerTopEdge : []]
+                if z.x > a.x && z.y > a.y { all.append((SIMD4(lowHalf: at + a, highHalf: z - a), SIMD4(lowHalf: from.lowHalf + f, highHalf: g - f), softEdges.intersection(ends))) }
+            }
+        }
+        return all
     }
 }
 

@@ -26,14 +26,14 @@ A commit is a value. Once the renderer has it, nobody has to do anything for thi
 
 | Module | |
 |---|---|
-| `CA` | `CALayer`, `CAShapeLayer`, `CAGradientLayer`, `CAReplicatorLayer`, `CATransformLayer`, `CAScrollLayer`, `CAEmitterLayer`, `CABasicAnimation`, `CASpringAnimation`, `CAKeyframeAnimation`, `CAAnimationGroup`, `CATransition`, `CAFilter`, `CATransaction`, `CAMediaTiming`, `CATransform3D` |
-| `CARendering` | `CARenderer`: paints a scene with any `GPUDevice` |
+| `CA` | `CALayer`, `CAShapeLayer`, `CAGradientLayer`, `CAReplicatorLayer`, `CATransformLayer`, `CAScrollLayer`, `CATiledLayer`, `CAEmitterLayer`, `CAConstraintLayoutManager`, `CADisplayLink`, `CABasicAnimation`, `CASpringAnimation`, `CAKeyframeAnimation`, `CAAnimationGroup`, `CATransition`, `CAFilter`, `CATransaction`, `CAMediaTiming`, `CATransform3D` |
+| `CARendering` | `CARenderer`: paints a scene with any `GPUDevice`. `CAMetalLayer`: shows textures that you paint yourself |
 | `CAText` | `CATextLayer`: text in any language, wrapped, aligned and cut as you like, with styles |
 | `Timing` | `UnitCurve` and `Spring`, to use by themselves. Depends on nothing |
 
 ## How close it is
 
-The tests build 63 scenes from one file, compiled once with Apple's Core Animation and once with this package, and compare the pictures: corners of both curves, clips in clips, perspective, masks, shadows, gradients, dashes, particles, transitions, and animations at a moment on their way. On average, a colour is less than a quarter of a level out of 255 apart, most of it because our edges are a little sharper.
+The tests build 65 scenes from one file, compiled once with Apple's Core Animation and once with this package, and compare the pictures: layers whose y points up, corners of both curves, clips in clips, perspective, masks, shadows, gradients, dashes, particles, transitions, and animations at a moment on their way. On average, a colour is less than a quarter of a level out of 255 apart, most of it because our edges are a little sharper.
 
 ## Where it differs
 
@@ -46,7 +46,10 @@ The tests build 63 scenes from one file, compiled once with Apple's Core Animati
 - `render(in:)` draws everything flat, without filters and particles.
 - `superlayer` isn't there in Embedded Swift, which has no weak references.
 - A shadow comes from the layer's rectangle, its shape or its `shadowPath`, and not from what is in it.
-- Left out: `CATiledLayer`, `CAConstraint`, `CADisplayLink`, `CAMetalLayer` and `isGeometryFlipped`.
+- `CATiledLayer` draws its tiles in the commit, as many as `CAContext.tilesPerCommit` says, the middle ones first, and not on threads of its own. What was there before stays until all that is seen is drawn.
+- `CAMetalLayer` takes the device where it needs one: `nextDrawable(with: &gpu)`, then `present(_:)`.
+- `CADisplayLink` calls a closure, and belongs to a `CADisplay`, which is told by whoever knows the screen: `display.refresh(at:next:)`.
+- `CAConstraint` may give a layer a length and nothing else, and may refer to a layer that nothing is said about. Apple's ignores both. Places aren't rounded to whole points.
 
 ## Speed
 
@@ -64,12 +67,12 @@ The tests build 63 scenes from one file, compiled once with Apple's Core Animati
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-ca.git", from: "0.2.0")
+.package(url: "https://github.com/414141x0/swift-ca.git", from: "0.3.0")
 ```
 
 and `.product(name: "CA", package: "swift-ca")` and `"CARendering"` to the target. Needs Swift 6.4.
 
-`Tools/audit.sh` compiles all of it as Embedded Swift, runs a program without the Swift runtime, and checks that nothing is unsafe. `swift test` runs the tests.
+`Tools/audit.sh` compiles all of it as Embedded Swift, runs a program without the Swift runtime, whose layers belong to the main actor, and checks that nothing is unsafe. `swift test` runs the tests.
 
 ## Licence
 

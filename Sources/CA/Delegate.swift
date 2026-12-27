@@ -39,6 +39,7 @@ nonisolated public struct CAAutoresizingMask: OptionSet, Hashable, Sendable {
 /// What few layers have, and is only for the program.
 final class Rare {
     var name: String?, actions: [String: CALayerAction] = [:], resizing = CAAutoresizingMask(), redrawsWhenResized = false
+    var constraints: [CAConstraint] = [], layoutManager: (any CALayoutManager)?
     #if hasFeature(Embedded)
     var delegate: (any CALayerDelegate)?
     #else
@@ -55,6 +56,15 @@ extension CALayer {
     /// What happens when these properties are changed, by their names.
     public final var actions: [String: CALayerAction]? { get { node.rare.flatMap { $0.actions.isEmpty ? nil : $0.actions } } set { rare.actions = newValue ?? [:] } }
     public final var needsDisplayOnBoundsChange: Bool { get { node.rare?.redrawsWhenResized ?? false } set { rare.redrawsWhenResized = newValue } }
+
+    /// Gives the layers in it their places, after the delegate.
+    public final var layoutManager: (any CALayoutManager)? { get { node.rare?.layoutManager } set { rare.layoutManager = newValue; setNeedsLayout() } }
+    /// What a ``CAConstraintLayoutManager`` of the layer it is in goes by.
+    public final var constraints: [CAConstraint]? {
+        get { node.rare.flatMap { $0.constraints.isEmpty ? nil : $0.constraints } }
+        set { rare.constraints = newValue ?? []; node.parent?.mark(.layout) }
+    }
+    public final func addConstraint(_ c: CAConstraint) { rare.constraints.append(c); node.parent?.mark(.layout) }
 
     public final var autoresizingMask: CAAutoresizingMask { get { node.rare?.resizing ?? [] } set { rare.resizing = newValue } }
     /// Called when the layer has another size.
