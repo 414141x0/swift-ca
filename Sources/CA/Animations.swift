@@ -92,22 +92,26 @@ open class CASpringAnimation: CABasicAnimation {
     public override init(keyPath: String? = nil) { super.init(keyPath: keyPath) }
     /// - Parameters:
     ///   - perceptualDuration: About how long it seems to take.
-    ///   - bounce: From 0, not at all, to 1.
+    ///   - bounce: From 0, not at all, to 1. Less than 0 is as in honey.
     public convenience init(perceptualDuration: Double, bounce: CGFloat = 0) {
         self.init(keyPath: nil)
         let s = Spring(duration: perceptualDuration, bounce: bounce)
-        stiffness = s.stiffness; damping = s.damping
+        stiffness = s.stiffness; damping = s.damping; allowsOverdamping = true
     }
-    public final var spring: Spring { Spring(mass: mass, stiffness: stiffness, damping: damping) }
+    /// Whether more friction than it takes to stop makes it slower. Otherwise that much is the most there is.
+    public final var allowsOverdamping = false
+    /// About how long it seems to take, and how much it swings.
+    public final var perceptualDuration: Double { spring.duration }
+    public final var bounce: CGFloat { Spring(mass: mass, stiffness: stiffness, damping: damping).bounce }
+    /// How it moves.
+    public final var spring: Spring {
+        let most = 2 * (stiffness * mass).squareRoot()
+        return Spring(mass: mass, stiffness: stiffness, damping: allowsOverdamping ? damping : min(damping, most))
+    }
     /// About how long it takes until it rests.
     public final var settlingDuration: Double { min(spring.settlingDuration(initialVelocity: initialVelocity), 1000) }
     override var ownDuration: Double { settlingDuration }
-    /// More friction than it takes to stop doesn't make it slower.
-    override var action: Track.Action {
-        var s = spring
-        s.damping = min(s.damping, 2 * (s.stiffness * s.mass).squareRoot())
-        return target.map { .ends($0, ends, s, velocity: initialVelocity) } ?? .nothing
-    }
+    override var action: Track.Action { target.map { .ends($0, ends, spring, velocity: initialVelocity) } ?? .nothing }
 }
 
 /// Makes transforms of numbers.

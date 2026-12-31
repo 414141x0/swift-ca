@@ -37,4 +37,5 @@ public enum CATransaction {
     public static func animationTimingFunction() -> CAMediaTimingFunction? { state.curve }
     /// Runs something when the animations of this transaction are over, or at its end if there are none. Say it before you change anything.
     public static func setCompletionBlock(_ block: @escaping () -> Void) { stack[stack.count - 1].completion = Completion(block) }
+    public static func completionBlock() -> (() -> Void)? { state.completion?.block }
 }

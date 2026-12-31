@@ -20,6 +20,9 @@ public struct Spring: Hashable, BitwiseCopyable, Sendable {
     /// How often it would swing without friction, in radians a second, and how much of that friction takes: 1 is just enough to stop it.
     @inlinable public var frequency: Double { (stiffness / mass).squareRoot() }
     @inlinable public var dampingRatio: Double { damping / (2 * (stiffness * mass).squareRoot()) }
+    /// About how long it seems to take, and how much it swings, as in ``init(duration:bounce:)``.
+    @inlinable public var duration: Double { 2 * .pi / frequency }
+    @inlinable public var bounce: Double { let z = dampingRatio; return z <= 1 ? 1 - z : 1 / z - 1 }
 
     /// How far it is from where it rests, and how fast it goes.
     /// - Parameters:

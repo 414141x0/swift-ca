@@ -51,6 +51,16 @@ The tests build 65 scenes from one file, compiled once with Apple's Core Animati
 - `CADisplayLink` calls a closure, and belongs to a `CADisplay`, which is told by whoever knows the screen: `display.refresh(at:next:)`.
 - `CAConstraint` may give a layer a length and nothing else, and may refer to a layer that nothing is said about. Apple's ignores both. Places aren't rounded to whole points.
 
+## What isn't there
+
+Of the 578 names in Apple's headers that aren't out of date, 465 are here. Most of the others are one of these:
+
+- Light brighter than white: `toneMapMode`, `preferredDynamicRange`, `CAEDRMetadata`. `CAMetalLayer` has none of the settings for it either.
+- `CAMetalDisplayLink`, and layers of other programs (`CARemoteLayerClient`).
+- What is only there for archives and for values without types: `style`, `defaultValue(forKey:)`, `value(forKey:)` of a transaction.
+
+And it doesn't talk to the window server, as nobody but the system can: what it paints is shown by a window's own layer.
+
 ## Speed
 
 10,000 layers with round corners on an M4 Pro, 1000 × 1000 pixels, one thread, `swift run -c release Bench`. Apple's was measured with its `CARenderer` in the same way.
@@ -67,7 +77,7 @@ The tests build 65 scenes from one file, compiled once with Apple's Core Animati
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-ca.git", .upToNextMinor(from: "0.4.0"))
+.package(url: "https://github.com/414141x0/swift-ca.git", .upToNextMinor(from: "0.4.2"))
 ```
 
 and `.product(name: "CA", package: "swift-ca")` and `"CARendering"` to the target. Needs Swift 6.4.

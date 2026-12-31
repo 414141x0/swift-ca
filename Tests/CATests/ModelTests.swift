@@ -104,6 +104,35 @@ import Timing
         #expect((number("transform.rotation.z")! - 0.5).magnitude < 1e-9 && (number("transform.scale.x")! - 2).magnitude < 1e-9 && number("bounds.size.width") == 30 && l.value(forKeyPath: "nothing") == nil)
     }
 
+    @Test("Springs say about themselves what Apple's do")
+    func springValues() {
+        // Measured with QuartzCore.
+        for (bounce, damping) in [(0.2, 20.106192982974676), (-0.3, 35.90391604102621)] {
+            let a = CASpringAnimation(perceptualDuration: 0.5, bounce: bounce)
+            #expect(abs(a.stiffness - 157.91367041742973) < 1e-9 && abs(a.damping - damping) < 1e-9)
+            #expect(a.allowsOverdamping && abs(a.perceptualDuration - 0.5) < 1e-9 && abs(a.bounce - bounce) < 1e-9)
+        }
+        let a = CASpringAnimation()
+        #expect(!a.allowsOverdamping && abs(a.perceptualDuration - 0.6283185307179586) < 1e-9 && a.bounce == 0.5)
+        a.mass = 2; a.stiffness = 200; a.damping = 60
+        #expect(abs(a.bounce + 1 / 3) < 1e-9 && abs(a.perceptualDuration - 0.6283185307179586) < 1e-9)
+        // It moves as if it had just enough friction, until more is allowed.
+        let quick = a.settlingDuration, early = a.spring.value(time: 0.2)
+        #expect(abs(a.spring.damping - 40) < 1e-9)
+        a.allowsOverdamping = true
+        #expect(a.spring.damping == 60 && a.settlingDuration > quick && a.spring.value(time: 0.2) < early)
+    }
+    @Test("What runs at the end of a transaction can be asked for")
+    func completionBlock() {
+        var n = 0
+        #expect(CATransaction.completionBlock() == nil)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { n += 1 }
+        let old = CATransaction.completionBlock()
+        CATransaction.setCompletionBlock { old?(); n += 10 }
+        CATransaction.commit()
+        #expect(n == 11)
+    }
     @Test func `curves and springs arrive`() {
         for c in [UnitCurve.linear, .easeIn, .easeOut, .easeInOut, .standard, UnitCurve(1, 0, 0, 1)] {
             #expect(c.value(at: 0) == 0 && c.value(at: 1) == 1)
