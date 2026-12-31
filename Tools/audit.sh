@@ -9,15 +9,17 @@ trap "rm -rf '$out'" EXIT
 export SDKROOT=${SDKROOT:-$(xcrun --show-sdk-path)}
 # The main actor, which layers belong to, is made once and kept.
 actor=$(${0:A:h}/main-actor.sh $swiftc $root/.build/embedded)
-flags=(-O -wmo -parse-as-library -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -strict-memory-safety -warnings-as-errors -I $out ${actor:+-I} $actor)
+flags=(-O -wmo -parse-as-library -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -enable-experimental-feature SafeInteropWrappers -strict-memory-safety -warnings-as-errors -I $out ${actor:+-I} $actor -I $root/.build/checkouts/swift-sync/Sources/CSync/include -I $root/.build/checkouts/swift-parallel/Sources/CParallel)
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages(N) $root/.build/checkouts)
 failed=0
-for m in SIMDKit Raster CG GPU Timing CA CARendering PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontLayout FontDrawing FontText CAText; do
+for m in Sync SIMDKit Parallel Raster CG GPU Timing CA CARendering PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontLayout FontDrawing FontText CAText; do
     own=($root/Sources/$m(N))
     sources=($own $^packages/*/Sources/$m(N))
     # As in Package.swift: layers belong to the main actor.
     mode=(); [[ $m == CA || $m == CAText ]] && mode=(-default-isolation MainActor)
+    [[ $m == Sync ]] && mode=(-Xfrontend -target-cpu -Xfrontend apple-m1 -enable-upcoming-feature InternalImportsByDefault
+        -enable-experimental-feature RawLayout -enable-experimental-feature StaticExclusiveOnly -enable-experimental-feature BuiltinModule -enable-experimental-feature Extern)
     package=$([[ -n $own ]] && print swift_ca || print others)
     [[ $m == SIMDKit || $m == Raster || $m == CG || $m == *Codecs || $m == PackedBits ]] && package=swift_cg
     if $swiftc $flags $mode -swift-version 6 -package-name $package -module-name $m -emit-module -emit-module-path $out/$m.swiftmodule \
