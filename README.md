@@ -77,7 +77,7 @@ And it doesn't talk to the window server, as nobody but the system can: what it 
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-ca.git", .upToNextMinor(from: "0.5.0"))
+.package(url: "https://github.com/414141x0/swift-ca.git", .upToNextMinor(from: "0.6.0"))
 ```
 
 and `.product(name: "CA", package: "swift-ca")` and `"CARendering"` to the target. Needs Swift 6.4.
