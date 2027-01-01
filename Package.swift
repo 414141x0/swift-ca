@@ -18,13 +18,14 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/414141x0/swift-cg.git", from: "0.4.0"),
-        .package(url: "https://github.com/414141x0/swift-font.git", .upToNextMinor(from: "0.5.1")),
-        .package(url: "https://github.com/414141x0/swift-gpu.git", .upToNextMinor(from: "0.6.0")),
+        .package(url: "https://github.com/414141x0/swift-font.git", .upToNextMinor(from: "0.6.0")),
+        .package(url: "https://github.com/414141x0/swift-gpu.git", .upToNextMinor(from: "0.7.0")),
+        .package(url: "https://github.com/414141x0/swift-shaders.git", .upToNextMinor(from: "0.1.1")),
     ],
     targets: [
         .target(name: "Timing", swiftSettings: safe),
         .target(name: "CA", dependencies: ["Timing"] + cg, swiftSettings: main),
-        .target(name: "CARendering", dependencies: ["CA", "Timing", .product(name: "GPU", package: "swift-gpu")] + cg, swiftSettings: safe),
+        .target(name: "CARendering", dependencies: ["CA", "Timing", .product(name: "GPU", package: "swift-gpu")] + ["Shaders", "ShaderDialect", "ShaderShapes"].map { .product(name: $0, package: "swift-shaders") } + cg, swiftSettings: safe),
         .target(name: "CAText", dependencies: ["CA", "FontCore", "FontDrawing", "FontLayout", "FontText"].map { $0 == "CA" ? "CA" : .product(name: $0, package: "swift-font") } + cg, swiftSettings: main),
         .executableTarget(name: "Bench", dependencies: ["CA", "CARendering", .product(name: "GPUMetal", package: "swift-gpu")] + cg, swiftSettings: main),
         // The same file twice: once with Apple's Core Animation, and once with this.

@@ -69,15 +69,15 @@ And it doesn't talk to the window server, as nobody but the system can: what it 
 |---|---|---|
 | Making them | 6 | 28 |
 | One changes: commit | 0.001 | 0.2 |
-| All change: commit | 4.7 | 2.4 |
-| A frame while all fade and move | 4.1 | 12 |
-| of which the GPU | 0.5 | |
+| All change: commit | 3.9 | 2.4 |
+| A frame while all fade and move | 4.4 | 12 |
+| of which the GPU | 0.4 | |
 | A frame in which nothing is new | 0 | |
 
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-ca.git", .upToNextMinor(from: "0.4.2"))
+.package(url: "https://github.com/414141x0/swift-ca.git", .upToNextMinor(from: "0.5.0"))
 ```
 
 and `.product(name: "CA", package: "swift-ca")` and `"CARendering"` to the target. Needs Swift 6.4.

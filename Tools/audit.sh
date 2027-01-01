@@ -13,7 +13,11 @@ flags=(-O -wmo -parse-as-library -enable-experimental-feature Embedded -enable-e
 # The packages this one stands on, where SwiftPM or a local copy has them.
 packages=($root/Packages(N) $root/.build/checkouts)
 failed=0
-for m in Sync SIMDKit Parallel Raster CG GPU Timing CA CARendering PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontLayout FontDrawing FontText CAText; do
+# The program that writes `@OnGPU` and `@Drawing` down runs on this machine, and is no part of an app.
+plugin=($^packages/swift-shaders/Sources/ShaderDialectPlugin(N))
+$swiftc -O -swift-version 6 -parse-as-library -module-name ShaderDialectPlugin -o $out/plugin $plugin[1]/*.swift
+flags+=(-load-plugin-executable $out/plugin#ShaderDialectPlugin)
+for m in Sync SIMDKit Parallel Raster CG ShaderIR Shaders ShaderDialect ShaderShapes GPU Timing CA CARendering PackedBits ByteCodecs ImageCodecs FontCore FontUnicode FontPhrases FontParser FontShaper FontHinting FontGraphics FontLayout FontDrawing FontText CAText; do
     own=($root/Sources/$m(N))
     sources=($own $^packages/*/Sources/$m(N))
     # As in Package.swift: layers belong to the main actor.

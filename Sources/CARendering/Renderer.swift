@@ -3,6 +3,7 @@
 
 public import CA
 public import GPU
+import Shaders
 import Raster
 
 /// Paints layers with a GPU.
@@ -23,7 +24,7 @@ public struct CARenderer<Device: GPUDevice>: ~Copyable {
         public var draws: [GPUDraw] = []
     }
     public private(set) var scene = CAScene()
-    private let device: Device, pipeline: GPUPipeline, part: GPUPipeline, isBound: Bool, blank: GPUTexture
+    private let device: Device, pipeline: GPUPipeline, part: GPUPipeline, blank: GPUTexture
     private var painter: Painter<Device>
     /// What was painted last, to do it again if nothing is new.
     private var last: (time: Double, width: Int, height: Int, scale: Double, version: Int)?
@@ -32,16 +33,13 @@ public struct CARenderer<Device: GPUDevice>: ~Copyable {
     ///   - target: The format of what is painted on.
     ///   - framesInFlight: How many frames the GPU may be behind.
     public init(_ device: Device, target: GPUPixelFormat = .bgra8, framesInFlight: Int = 3) throws(GPUError) {
-        // A device that can't tell where a texture is says 0.
-        let blank = try device.makeTexture(width: 1, height: 1, format: .rgba8), isBound = blank.address == 0
-        func make(_ target: GPUPixelFormat) throws(GPUError) -> GPUPipeline {
-            try device.makePipeline(GPUPipelineDescriptor(source: Shader.metal(isBound: isBound), vertex: "ca_vertex", fragment: "ca_fragment", target: target))
-        }
+        let blank = try device.makeTexture(width: 1, height: 1, format: .rgba8)
+        func make(_ target: GPUPixelFormat) throws(GPUError) -> GPUPipeline { try device.makePipeline(GPUPipelineDescriptor(vertex: Painting.corners, fragment: Painting.pixels, target: target)) }
         let whole = try make(target)
         // Colours that are brighter than white stay so in groups.
         let inner = target == .rgba16Float ? target : .rgba8
         part = target == inner ? whole : try make(inner)
-        pipeline = whole; self.blank = blank; self.isBound = isBound
+        pipeline = whole; self.blank = blank
         self.device = device
         painter = Painter(Store(device, format: inner, frames: framesInFlight + 1))
     }
@@ -70,7 +68,7 @@ public struct CARenderer<Device: GPUDevice>: ~Copyable {
         func draws(_ p: Paint.Pass, _ pipeline: GPUPipeline) -> [GPUDraw] {
             p.draws.map { d in
                 GPUDraw(pipeline, instanceCount: d.count, GPUArguments(
-                    (i + d.first * Paint.words).bound(to: UInt8.self), c.bound(to: UInt8.self), s, SIMD2(Float(p.area.width), Float(p.area.height)), SIMD2(Float(p.area.x), Float(p.area.y)),
+                    i[(d.first * Paint.words)...].bound(to: Painting.Instance.self), c.bound(to: Painting.Clip.self), s, SIMD2(Float(p.area.width), Float(p.area.height)), SIMD2(Float(p.area.x), Float(p.area.y)),
                     d.textures.atlas ?? blank, d.textures.image ?? blank, d.textures.mask ?? blank))
             }
         }
